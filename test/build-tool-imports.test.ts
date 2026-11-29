@@ -56,6 +56,17 @@ function guardWithMap(toolMap: ToolImportMap): TransformHook {
   return transformHookOf(guard);
 }
 
+/** 用伪造 AST 覆盖 `parseAst` 不会产出的防御分支（模板元素形状、循环引用）。 */
+function guardWithFakeAst(ast: Record<string, unknown>): TransformHook {
+  const { factory } = recordingFactory();
+  const [guard] = toolImportTransform({
+    transformImports: factory,
+    parseAst: (() => ast) as unknown as typeof parseAst,
+    toolMap: { fillPlaceholders: "placeholder" },
+  });
+  return transformHookOf(guard);
+}
+
 /** 本文件大多数用例共用的最小映射。 */
 function defaultGuard(): TransformHook {
   return guardWithMap({ fillPlaceholders: "placeholder" });
@@ -288,6 +299,105 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
     expect(() =>
       defaultGuard()(`import { toString as helper } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID),
     ).toThrow(/dist\/tool-map\.json 没有它/u);
+  });
+
+  it("动态 import 的防御分支：非对象、错形模板与循环引用都不误报", () => {
+    const noThrow: Record<string, unknown>[] = [
+      { body: [], extra: { type: "ImportExpression", source: null } },
+      { body: [], extra: { type: "ImportExpression", source: 1 } },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", expressions: [] },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", quasis: [] },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", quasis: [{}, {}], expressions: [] },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", quasis: [null], expressions: [] },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", quasis: [{}], expressions: [] },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: {
+            type: "TemplateLiteral",
+            quasis: [{ value: { cooked: 1, raw: 2 } }],
+            expressions: [],
+          },
+        },
+      },
+      {
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: { type: "TemplateLiteral", quasis: [{}], expressions: [{}] },
+        },
+      },
+      { body: [], extra: { type: "ImportExpression", source: { type: "Literal", value: 1 } } },
+    ];
+    for (const ast of noThrow) {
+      expect(guardWithFakeAst(ast)(`const value = 1;`, SAMPLE_ID)).toBeNull();
+    }
+    expect(() =>
+      guardWithFakeAst({
+        body: [],
+        extra: {
+          type: "ImportExpression",
+          source: {
+            type: "TemplateLiteral",
+            quasis: [{ value: { cooked: null, raw: SHARED_TOOL_SPECIFIER } }],
+            expressions: [],
+          },
+        },
+      })(`const value = 1;`, SAMPLE_ID),
+    ).toThrow(/动态 import/u);
+    const cyclic: Record<string, unknown> = { body: [] };
+    cyclic["self"] = cyclic;
+    expect(guardWithFakeAst(cyclic)(`const value = 1;`, SAMPLE_ID)).toBeNull();
+  });
+
+  it("静态可判的动态 import(/tool) 点名拒绝，其余动态导入放行", () => {
+    const transform = defaultGuard();
+    expect(() =>
+      transform(`const loaded = import("${SHARED_TOOL_SPECIFIER}");`, SAMPLE_ID),
+    ).toThrow(/动态 import/u);
+    expect(() =>
+      transform(
+        `async function load() { return import(\`${SHARED_TOOL_SPECIFIER}\`); }`,
+        SAMPLE_ID,
+      ),
+    ).toThrow(/动态 import/u);
+    expect(() => {
+      const escaped = String.raw`@jayyuen66/dsh-plugin-shared/t\u006fol`;
+      return transform(`const loaded = import("${escaped}");`, SAMPLE_ID);
+    }).toThrow(/动态 import/u);
+    expect(transform(`const loaded = import("./local.ts");`, SAMPLE_ID)).toBeNull();
+    expect(transform(`const loaded = import(specifier);`, SAMPLE_ID)).toBeNull();
   });
 
   it("非标识符的字面量导入名点名失败", () => {

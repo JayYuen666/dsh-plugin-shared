@@ -10,7 +10,10 @@ import type { CommentsOptions, Plugin } from "rolldown";
 import {
   asRecord,
   closeQuietly,
+  DEFAULT_MINIFY,
   externalPatternOf,
+  isCompressingMinify,
+  minifyOptionOf,
   packageNameOf,
   readManifest,
   singleEntryChunk,
@@ -18,7 +21,7 @@ import {
 import { collectRequireCalls } from "./require-calls.ts";
 import type { RequireCallFacts } from "./require-calls.ts";
 import type { ParseSourceAst } from "./decorator-lowering.ts";
-import type { RolldownFactory } from "./build-artifacts.ts";
+import type { MinifyOption, RolldownFactory } from "./build-artifacts.ts";
 
 /**
  * 宿主 seed 表里 react 家族的全部模块说明符——客户端产物只外置宿主真给得出的模块。
@@ -123,8 +126,8 @@ export interface ClientBuildOptions {
   readonly header: string;
   /** 外置说明符全量清单（按包名边界匹配，逐项可以是子路径）。缺省 {@link REACT_RUNTIME_MODULES}。 */
   readonly externals?: readonly string[];
-  /** 压缩产物。缺省不压。 */
-  readonly minify?: boolean;
+  /** 压缩产物。缺省不压。对象档 `{compress,mangle}` 的用途见 build-host 的同名项。 */
+  readonly minify?: MinifyOption;
   /** 保留注释。缺省跟随 minify（压缩则只留法律注释，不压缩则全留）。 */
   readonly comments?: boolean;
   /** 包名同源校验。槽位 key、`$mount` 的 package 位之类各包自带的字面量声明在这里核对；
@@ -137,7 +140,7 @@ export interface ClientGenerateOptions {
   /** 输出格式：客户端外壳只给 `require`，因此只能是 CJS。 */
   readonly format: "cjs";
   /** 压缩。缺省不压。 */
-  readonly minify?: boolean;
+  readonly minify?: MinifyOption;
   /** 注释保留策略；`false` 连法律注释一起抹掉。 */
   readonly comments?: boolean | CommentsOptions;
   /** 关掉打包器自己的代码分割（与包内 chunk 通道冲突，见 generateOptionsOf）。 */
@@ -741,29 +744,31 @@ function entrySource(options: ClientBuildOptions): string {
  *    `comments: false` 在 dsh-rtk / shared 两处客户端产物上**逐字节相同**（annotation/jsdoc 必须
  *    一起关，只留 legal 会多出若干 `@__PURE__` 标注字节）。
  *
- * 「不压缩时省略 comments 键」保持原样：rolldown 对「显式缺省值」与「省略键」不承诺逐字节
- * 同形，而各包的新鲜度检查逐字节比磁盘产物。
+ * 显式不压缩（`minify: false`）时省略 comments 键：rolldown 对「显式缺省值」与「省略键」不承诺
+ * 逐字节同形，而各包的新鲜度检查逐字节比磁盘产物。
  * @param options - 构建配置
  * @returns generate 选项
  */
 function generateOptionsOf(options: ClientBuildOptions): ClientGenerateOptions {
-  const minify = options.minify ?? false;
+  const minify = options.minify ?? DEFAULT_MINIFY;
+  const compressed = isCompressingMinify(minify);
+  // 缺省档是 DEFAULT_MINIFY（compress-only）：没声明的调用方拿到压缩、但标识符不动。
   // 注释只有三态，且**显式值一律保持旧行为**（省略键 = rolldown 的缺省全留）：
-  // - 显式 true：省略键，与改造前逐字节一致（压缩态也全留，那是调用方的明确要求）；
+  // - 显式 true：省略键，压缩态也全留（那是调用方的明确要求）；
   // - 显式 false：整片抹掉；
-  // - 未给：不压缩则全留（省略键），压缩则降到 legal-only——许可是必须随产物走的，
+  // - 未给：按 DEFAULT_MINIFY 走压缩态，降到 legal-only——许可是必须随产物走的，
   //   而纯说明注释在压缩产物里没有装载价值。
   const { comments } = options;
   const base: ClientGenerateOptions = {
     format: "cjs",
-    ...(minify ? { minify: true } : {}),
+    ...minifyOptionOf(minify),
     codeSplitting: false,
     dynamicImportInCjs: false,
   };
   if (comments === false) {
     return { ...base, comments: false };
   }
-  if (comments === undefined && minify) {
+  if (comments === undefined && compressed) {
     return { ...base, comments: LEGAL_COMMENTS };
   }
   return base;

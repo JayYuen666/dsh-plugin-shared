@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { rolldown } from "rolldown";
 import { buildHostEntries } from "../lib/build-host.ts";
+import type { MinifyOption } from "../lib/build-artifacts.ts";
 
 /** 一个最小包根：依赖段非空（构建编排会拒绝空外置集），入口引一个自有 lib 模块。 */
 async function fixture(): Promise<string> {
@@ -35,15 +36,17 @@ async function fixture(): Promise<string> {
  * 从指定 process.cwd 构建同一份包。
  * @param root - 包根绝对路径
  * @param cwd - 构建时的 process.cwd
+ * @param minify - 压缩档；省略即 shared 缺省（compress-only）
  * @returns 产物正文
  */
-async function buildFrom(root: string, cwd: string): Promise<string> {
+async function buildFrom(root: string, cwd: string, minify?: MinifyOption): Promise<string> {
   const before = process.cwd();
   process.chdir(cwd);
   try {
     const artifacts = await buildHostEntries({
       root,
       rolldown,
+      ...(minify === undefined ? {} : { minify }),
       entries: [
         {
           source: "host.ts",
@@ -63,14 +66,29 @@ async function buildFrom(root: string, cwd: string): Promise<string> {
 }
 
 describe("构建产物与 process.cwd 无关", () => {
-  it("从包根与包根外各构建一次 ⇒ 逐字节相等，且横幅是包根相对路径", async () => {
+  it("显式不压缩时：两次构建逐字节相等，且横幅是包根相对路径", async () => {
+    const root = await fixture();
+    try {
+      // 横幅判据只在未压缩产物里存在（压缩态注释降到 legal-only），所以这一条显式关掉压缩；
+      // 它测的横切面是 cwd，压缩行为归下一条。
+      const fromOutside = await buildFrom(root, path.dirname(root), false);
+      const fromPackage = await buildFrom(root, root, false);
+      assert.equal(fromOutside, fromPackage);
+      assert.ok(fromOutside.includes("// lib/a.ts"), fromOutside.slice(0, 400));
+      assert.ok(fromOutside.includes("// host.ts"), fromOutside.slice(0, 400));
+      assert.ok(!fromOutside.includes(root), "产物里不得出现构建机的绝对包根");
+      assert.ok(!fromOutside.includes("#region"), "生产构建不应有 HMR region 横幅");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("缺省压缩档同样与 process.cwd 无关，且不泄漏绝对包根", async () => {
     const root = await fixture();
     try {
       const fromOutside = await buildFrom(root, path.dirname(root));
       const fromPackage = await buildFrom(root, root);
       assert.equal(fromOutside, fromPackage);
-      assert.ok(fromOutside.includes("// lib/a.ts"), fromOutside.slice(0, 400));
-      assert.ok(fromOutside.includes("// host.ts"), fromOutside.slice(0, 400));
       assert.ok(!fromOutside.includes(root), "产物里不得出现构建机的绝对包根");
       assert.ok(!fromOutside.includes("#region"), "生产构建不应有 HMR region 横幅");
     } finally {

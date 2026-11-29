@@ -15,14 +15,17 @@ import type { CommentsOptions, RolldownPluginOption } from "rolldown";
 import {
   asRecord,
   closeQuietly,
+  DEFAULT_MINIFY,
   escapeRegExp,
+  isCompressingMinify,
   isRecord,
+  minifyOptionOf,
   packageNameOf,
   packagePatternOf,
   readManifest,
   singleEntryChunk,
 } from "./build-artifacts.ts";
-import type { RolldownFactory } from "./build-artifacts.ts";
+import type { MinifyOption, RolldownFactory } from "./build-artifacts.ts";
 
 /**
  * 压缩 host 产物的注释档位：只留法律注释。
@@ -51,17 +54,17 @@ const SHARED_TOOL_SIDE_EFFECTS = /^@jayyuen66\/dsh-plugin-shared\/(?:tool|intern
  * 保持「省略键」——rolldown 对「显式缺省值」与「省略键」不承诺逐字节同形，而各仓的新鲜度检查
  * 是逐字节比磁盘产物。
  * @param comments - 调用方的声明
- * @param minify - 是否压缩
+ * @param compressed - 这一档是否在压缩（对象档见 isCompressingMinify）
  * @returns 要合并进 generate 选项的那一条片
  */
 function commentOptionOf(
   comments: boolean | undefined,
-  minify: boolean,
+  compressed: boolean,
 ): { comments?: CommentsOptions | false } {
   if (comments === false) {
     return { comments: false };
   }
-  return comments === undefined && minify ? { comments: LEGAL_COMMENTS } : {};
+  return comments === undefined && compressed ? { comments: LEGAL_COMMENTS } : {};
 }
 
 /** 一个 host 入口：源码、产物与生成头。多个入口各自单独构建，互不共享 chunk。 */
@@ -82,8 +85,11 @@ export interface HostBuildOptions {
   readonly rolldown: RolldownFactory;
   /** 入口表。每项单独一次构建：多输入会把公共依赖提成共享 chunk，这里要的是自包含单文件。 */
   readonly entries: readonly HostEntry[];
-  /** 压缩产物。缺省不压；装载器只 `import()` 文本，注释与空白是真实装载成本。 */
-  readonly minify?: boolean;
+  /** 压缩产物。缺省不压；装载器只 `import()` 文本，注释与空白是真实装载成本。
+   *  对象档 `{compress,mangle}` 用于「必须压缩但标识符不能动」的消费方：Typert 网关在
+   *  没有 strict 定义时把 Remote 方法的参数名当 wire 名，mangle 之后写路径会被
+   *  `gateway/arguments-invalid` 拒绝。 */
+  readonly minify?: MinifyOption;
   /** 保留注释。缺省跟随 minify（压缩则只保留 legal comments，不压缩则全保留）。 */
   readonly comments?: boolean;
   /** rolldown 插件（如装饰器预转换）。缺省无。类型借 rolldown 自己的插件形状（仅类型导入）。 */
@@ -96,14 +102,29 @@ export interface HostBuildOptions {
    * 个别包刻意反向（可选依赖内联成「缺包时功能照旧」），传 false。 */
   readonly externalizeOptional?: boolean;
   /**
+   * 是否连 `devDependencies` 一起外部化。缺省 false。
+   *
+   * 缺省不外部化是八仓的实测形状：它们的宿主包同时写在 `peerDependencies` 与
+   * `devDependencies` 里，peer 一侧已覆盖对外部化的需要；把 dev 也计进来只会让「只在本仓
+   * 编译期出现、运行期由打包器内联」的包意外留成裸 `require`。
+   *
+   * 反向的场合也真实存在：插件 import 了宿主**保证在场**、但自己不声明 peer 的包（本仓
+   * 历史上把 cordis / dsh-jobs / dsh-subprocess 只写在 devDependencies），此时不外部化就会
+   * 把宿主服务实例复制进产物——模块级 `Symbol` 与单例状态按实例计算，产物里的那份与宿主
+   * 那份互不相认，而构建、类型检查、测试全绿。这类消费方显式传 true。
+   */
+  readonly externalizeDevDependencies?: boolean;
+  /**
    * 要**内联**的说明符（裸包名或子路径），从依赖段的外部化集合里精确摘出来。
    *
    * 典型用法是 shared 的纯工具面：`@jayyuen66/dsh-plugin-shared/tool`。只摘这一条子路径，
    * 同包的 `/client` 仍保持 external（它是宿主模块表里的单例行）。不能直接删整个包名：
    * 那样会把同包其它子路径一起内联，模块级状态会被复制。
    *
-   * 说明符必须属于 dependencies / peerDependencies（及按选项计入的 optionalDependencies），
-   * 否则立即抛错——打错一个字不应退化成「整包仍 external」的静默成功。
+   * 传**裸包名**表示该包整包内联（含全部子路径）；传子路径只放行那一条。
+   *
+   * 说明符必须属于 dependencies / peerDependencies（及按选项计入的 optionalDependencies /
+   * devDependencies），否则立即抛错——打错一个字不应退化成「整包仍 external」的静默成功。
    */
   readonly inline?: readonly string[];
 }
@@ -157,11 +178,13 @@ function dependencyNames(manifest: Record<string, unknown>, field: string): stri
  * 三个依赖段合出的外部化名单。
  * @param manifest - 解析后的 package.json
  * @param externalizeOptional - 是否计入 optionalDependencies
+ * @param externalizeDevDependencies - 是否计入 devDependencies
  * @returns 包名段集合
  */
 function externalNamesOf(
   manifest: Record<string, unknown>,
   externalizeOptional: boolean,
+  externalizeDevDependencies: boolean,
 ): Set<string> {
   const names = [
     ...dependencyNames(manifest, "dependencies"),
@@ -169,6 +192,9 @@ function externalNamesOf(
   ];
   if (externalizeOptional) {
     names.push(...dependencyNames(manifest, "optionalDependencies"));
+  }
+  if (externalizeDevDependencies) {
+    names.push(...dependencyNames(manifest, "devDependencies"));
   }
   return new Set(names);
 }
@@ -227,7 +253,11 @@ function isModuleIdList(raw: unknown): raw is readonly string[] {
  */
 export async function buildHostEntries(options: HostBuildOptions): Promise<HostArtifact[]> {
   const manifest = asRecord(await readManifest(options.root));
-  const externalNames = externalNamesOf(manifest, options.externalizeOptional ?? true);
+  const externalNames = externalNamesOf(
+    manifest,
+    options.externalizeOptional ?? true,
+    options.externalizeDevDependencies ?? false,
+  );
   // 空集是本流程最省事的一种坏法：依赖被整包内联、模块级状态复制成多份，而构建依然
   // 退出 0。这里立即抛出失败，不留给产物侧的断言去发现。
   if (externalNames.size === 0) {
@@ -242,25 +272,30 @@ export async function buildHostEntries(options: HostBuildOptions): Promise<HostA
   for (const specifier of inline) {
     const name = packageNameOf(specifier);
     if (!externalNames.has(name)) {
+      const segments = [
+        "dependencies",
+        "peerDependencies",
+        ...((options.externalizeOptional ?? true) ? ["optionalDependencies"] : []),
+        ...((options.externalizeDevDependencies ?? false) ? ["devDependencies"] : []),
+      ];
       throw new Error(
-        `inline 说明符 ${specifier} 不属于依赖段（dependencies / peerDependencies` +
-          `${(options.externalizeOptional ?? true) ? " / optionalDependencies" : ""}）——` +
+        `inline 说明符 ${specifier} 不属于依赖段（${segments.join(" / ")}）——` +
           "拼错或包名过期时立即失败，避免退化成整包仍 external。",
       );
     }
   }
   const externalPatterns = externalPatternsOf(externalNames, inline);
   const resolveExtensions = options.resolveExtensions ?? [".ts", ".mjs", ".js"];
-  const minify = options.minify ?? false;
-  // 省略键在缺省态是承重的：rolldown 对「显式缺省值」与「省略键」不承诺逐字节同形，而消费方的
-  // 产物一致性检查是逐字节比对——省略键正是各仓旧脚本的实际调用形状。三态的分派与客户端侧
-  // 同源（见 lib/build-client.ts 的 generateOptionsOf）：显式 true 照旧全留，显式 false 整片
-  // 抹掉，未给时压缩态降到 legal-only。
+  const minify = options.minify ?? DEFAULT_MINIFY;
+  const compressed = isCompressingMinify(minify);
+  // 缺省档是 DEFAULT_MINIFY（compress-only）：没声明的调用方拿到压缩、但标识符不动。
+  // 三态分派与客户端侧同源（见 lib/build-client.ts 的 generateOptionsOf）：显式 true 注释
+  // 全留，显式 false 整片抹掉**并且省略 minify 键**，未给时按对象档下发并降到 legal-only。
   const { comments } = options;
   const generateOptions = {
     format: "esm" as const,
-    ...(minify ? { minify: true } : {}),
-    ...commentOptionOf(comments, minify),
+    ...minifyOptionOf(minify),
+    ...commentOptionOf(comments, compressed),
     codeSplitting: false,
     dynamicImportInCjs: false,
   };

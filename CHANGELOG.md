@@ -2,6 +2,23 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.1
+
+### Added
+
+- **`toolImportGuard` 拒绝静态可判的 `import("…/tool")`。** 官方 `plugin-transform-imports` 只重写 `ImportDeclaration`，动态导入会被改成 `import("")`，rolldown 随后报 `RESOLVE_ERROR Could not resolve ''`——构建确实失败，但错误不可读；说明符是变量时更不会改写。守卫现在递归遍历 AST，对字符串字面量与无插值模板字面量等于 `/tool` 的 `ImportExpression` 点名失败，其余动态导入（本地模块、变量说明符）保持放行。`test/build-tool-imports.test.ts` 覆盖字面量、模板、转义写法与两种放行；移除守卫的变异测试会转红。
+- **`buildHostEntries` 新增 `externalizeDevDependencies`（缺省 false）。** 八仓的形状是宿主包同时写在 `peerDependencies` 与 `devDependencies`，peer 一侧已覆盖外部化需要，把 dev 段也默认计进来只会让「只在本仓编译期出现、运行期该内联」的包意外留成裸 `require`，所以缺省保持旧行为。反向的场合也真实存在：插件 import 了宿主保证在场、却不声明 peer 的包（`dsh-scrapling` 把 cordis / dsh-jobs / dsh-subprocess 只写在 devDependencies），不外部化就会把宿主服务实例复制进产物——模块级 `Symbol` 按实例计算，产物那份与宿主那份互不相认，而构建、类型检查与测试全绿。这类消费方显式传 true。
+- **`minify` 支持对象档：`boolean | { compress?, mangle? }`。** `HostBuildOptions` / `ClientBuildOptions` 与生成选项中转的 `minify` 从 `boolean` 放宽到 `MinifyOption`，`lib/build-artifacts` 新增 `MinifyTuning` / `MinifyOption` / `isCompressingMinify()` / `minifyOptionOf()` 四件公开面。两个布尔档的产物形状不变（`true` 仍显式下发 `minify: true`，`false` 仍省略该键），但**缺省不再等于 `false`**（见 Changed 第一条）。对象档原样透传，`{ compress: true, mangle: false }` 表达 rolldown 的「压缩但保留标识符」——宿主 Typert 网关在没有 strict 定义时按 `Function.prototype.toString` 读 Remote 方法的参数名当 wire 名，标识符一旦被 mangle，设置卡写路径会以 `gateway/arguments-invalid` 拒绝，而构建本身照样成功。`comments` 缺省仍按「是否压缩」判定。
+
+### Changed
+
+- **缺省压缩档改为 `{ compress: true, mangle: false }`（compress-only）。** 此前不传 `minify` 等于不压缩；`buildHostEntries` / `buildClientBundle` 的缺省现在也折叠空白与表达式、注释降到 legal-only，但标识符一律不动——没有 strict 定义的宿主侧产物要靠形参名当 Typert wire 名，mangle 只能由调用方显式写 `true` 打开。实测七个未声明 `minify` 的消费仓 `host.js`：合计 1,654,213 → 808,460 B（raw，-51.1%）、`gzip -9` 合计 591,138 → 240,405 B（-59.3%）；逐仓 raw 降幅 43%–60%，最大一仓 389,076 → 220,138 B。七个未声明 `minify` 的仓就是这条变更的实际覆盖面；显式 `minify: true` / `false` 的调用方产物形状不变（`danger-guard` 的 host 已显式写 `true`，不受影响）。宿主侧要 mangle 不必等 strict 定义：`mangle: { reserved: [...] }` 把 Remote 方法的形参名留在原名上即可，`reserved` 只挡「不许改名」、其余标识符照压——`MinifyTuning.mangle` 因此从 `boolean` 放宽到 `boolean | MangleTuning`，新增 `MangleTuning`（`reserved` / `keepNames`）与 `MangleOption` 两枚类型。实测 `dsh-scrapling` 宿主产物：compress-only 250,106 → 206,441 B（raw）、70,593 → 63,028 B（gzip），与完全不保留名单的 206,188 / 63,712 只差 253 字节，等于免费拿到 mangle 的收益。漏补一个形参名的失效是静默的（名字压成单字母、客户端按原名发、宿主按短名收，每次调用 `gateway/arguments-invalid`，而构建与其余门禁全绿），所以消费仓必须有一条按字面钉 wire 名的产物测试——见 `test/build-mangle-reserved.test.ts` 与 `dsh-scrapling` 的 `test/build-signature.test.ts`。`test/build-facets.test.ts` 新增 host 缺省档断言、client 两条既有缺省用例按新形状更新；`test/build-cwd-independence.test.ts` 把「横幅是包根相对路径」的判据留在显式不压缩那一条，另加一条缺省压缩档的 cwd 无关性判据（两次构建逐字节相等）。
+- **`UNTYPED_SCRIPT_OVERRIDES` 增加 `typescript/strict-void-return`。** 这条规则判「返回值函数被当 void 传参」，而 `.mjs` 没有 program 时 `promisify(execFile)` 会被推成 `(cb) => void` 那个重载，于是把返回 `ChildProcess` 的 `execFile` 判成违规；同一文件在 tsc（strict + `noUncheckedIndexedAccess`）下 0 错。豁免只作用于 `**/*.mjs`，十仓实测唯一命中是 `dsh-scrapling/test/install-probe.mjs`，其余九仓 0，因此这一条不掩盖任何现存缺陷。`OFF_JUSTIFICATIONS` 补了同名的 kind + `measured: 1` + note（加载时 `assertOffsDocumented` 要求每一层 off 都有依据），`test/config-oxlint.test.ts` 把它钉在「scripts overrides 只留文体规则」那条用例上。
+
+### Tests
+
+- `test/build-artifacts.test.ts` 新增 `minify 档位`：`isCompressingMinify` 五档、`minifyOptionOf` 三态。`test/build-facets.test.ts` 新增 host / client 两处对象档断言，按 generate 实际收到的键取值，验收「不被折成布尔」。三条断言做过变异验证：把 `minifyOptionOf` 的 `=== true` 改成真值判断，三处同时转红；改回即复绿。
+
 ## 0.3.0
 
 ### Changed

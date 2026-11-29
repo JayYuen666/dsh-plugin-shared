@@ -275,6 +275,11 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     measured: 536,
     note: "用例里 `!` 是「前驱条件已成立」的最短写法",
   },
+  "typescript/strict-void-return": {
+    kind: "仅限特定文件",
+    measured: 1,
+    note: "无 program 的 .mjs 上 promisify(execFile) 会被推成 (cb) => void 那个重载，返回 ChildProcess 的 execFile 因此被判成「返回值函数当 void 传」；同一文件在 tsc strict + noUncheckedIndexedAccess 下 0 错。全仓实测唯一命中是 dsh-scrapling 的 test/install-probe.mjs，其余成员 0。",
+  },
   "typescript/no-unsafe-type-assertion": {
     kind: "仅限特定文件",
     measured: 844,
@@ -1377,6 +1382,13 @@ export const SCRIPTS_OVERRIDES: OxlintOverride = {
  * `*.mjs` 在 oxlint 的 glob 语义里会跨 `/` 匹配任意深度（实测 `test/*.mjs`、`deep/helper.mjs`
  * 都命中），这里保留这个覆盖面；`.mts`/`.ts` 不进来——那是这次从 `SCRIPTS_OVERRIDES` 拆出来的
  * 原因：它们能被类型检查真正判，不该跟着 `.mjs` 一起静默。
+ *
+ * `typescript/strict-void-return` 也在这张表里，理由与上面同一族但不是 any/unknown 那一路：它判
+ * 「返回值函数被当 void 传参」，而 `.mjs` 没有 program 时 `promisify(execFile)` 这类重载会被推成
+ * 第一支 `(cb) => void`，于是把 `execFile`（返回 ChildProcess）判成违规；同一份文件在 tsc
+ * （strict + `noUncheckedIndexedAccess`）下 0 错，说明这是无 program 时的重载误判，不是缺陷。
+ * 实测十仓里只有 dsh-scrapling 的 `test/install-probe.mjs` 命中（`promisify(execFile)` 那一行），
+ * 其余九仓 0 —— 这条豁免不掩盖任何现存命中。
  */
 export const UNTYPED_SCRIPT_OVERRIDES: OxlintOverride = {
   files: ["**/*.mjs"],
@@ -1390,6 +1402,7 @@ export const UNTYPED_SCRIPT_OVERRIDES: OxlintOverride = {
     "typescript/no-implied-eval": "off",
     "typescript/require-array-sort-compare": "off",
     "typescript/no-non-null-assertion": "off",
+    "typescript/strict-void-return": "off",
   },
 };
 

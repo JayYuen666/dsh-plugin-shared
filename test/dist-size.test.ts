@@ -133,8 +133,11 @@ const HOST_RUNTIME_EXCLUDE = new Set(["client.js", "client-entry.js"]);
  *  SCRIPTS/UNTYPED 拆分与分层 off 依据校验。按本次实测增量抬到 33500 B（留约 550 B 余量，
  *  不重新套用 +25%）。
  *  再一轮 33500 → 34000 B（+500）：客户端测试别名改走包内 `dist/client-entry.js`（绝对路径
- *  比裸子路径长约 70 B），实测 33567 B；当前实测 33584 B。 */
-const CONFIG_BUDGET_BYTES = 34_000;
+ *  比裸子路径长约 70 B），实测 33567 B；当前实测 33584 B。
+ *  再一轮 34000 → 34200 B（+200）：`UNTYPED_SCRIPT_OVERRIDES` 增加 `typescript/strict-void-return`
+ *  与它在 `OFF_JUSTIFICATIONS` 里的依据（加载期强制「每一层 off 都要有 kind + measured + note」），
+ *  实测 34066 B，留 134 B 余量。 */
+const CONFIG_BUDGET_BYTES = 34_200;
 /** 构建编排产物预算（dist/build/，各包 build-*.mjs 构建期取用）。与配置产物同一记录理由：
  *  不占插件运行期装载成本，但整目录随 tarball 发布。
  *  新增 `require-calls` 切面（产物 require 调用的 AST 判据，1299 B）后实测 22918 B；
@@ -148,7 +151,9 @@ const CONFIG_BUDGET_BYTES = 34_000;
  *  实测 35217 B；这一档是修复坐标漂移与语义丢失的承重件，不重套 +25%。
  *  再一轮 36000 → 37000 B（+1000）：`build-client` 的 chunk `deps` 声明与校验（三处非法 deps 的
  *  构建期拒绝、入口/chunk 的同步 require 白名单），实测 36479 B。 */
-const BUILD_BUDGET_BYTES = 37_000;
+/** 2026-11 的 `/tool` 动态 import 守卫（递归 AST 遍历）把构建编排切面从 37 KB 内抬到
+ *  37,727 B；预算随功能抬到 38,000，仍只留 273 B 余量，防止无关产物搭车。 */
+const BUILD_BUDGET_BYTES = 38_000;
 
 /**
  * 某目录下所有 .js 的字节合计（**不递归**）。

@@ -515,6 +515,96 @@ function assertNoForwarding(ast: ToolAstProgram, forwarded: ReadonlySet<string>,
 }
 
 /**
+ * 静态 `import()` 的说明符：只认字符串字面量与无插值模板，其余（标识符、拼接、带插值模板）
+ * 静态判断不了，留给官方插件按实际运行期值处理。
+ * @param source - `ImportExpression.source`
+ * @returns 静态说明符，或 null
+ */
+function staticImportSpecifierOf(source: unknown): string | null {
+  if (typeof source !== "object" || source === null) {
+    return null;
+  }
+  const node = source as {
+    readonly type?: unknown;
+    readonly value?: unknown;
+    readonly quasis?: readonly unknown[];
+    readonly expressions?: readonly unknown[];
+  };
+  if (node.type === "Literal" && typeof node.value === "string") {
+    return node.value;
+  }
+  const { quasis, expressions } = node;
+  if (
+    node.type !== "TemplateLiteral" ||
+    quasis === undefined ||
+    expressions === undefined ||
+    quasis.length !== 1 ||
+    expressions.length > 0
+  ) {
+    return null;
+  }
+  const [quasi] = quasis;
+  if (typeof quasi !== "object" || quasi === null) {
+    return null;
+  }
+  const valueField = (quasi as { readonly value?: unknown }).value;
+  if (typeof valueField !== "object" || valueField === null) {
+    return null;
+  }
+  const valueRecord = valueField as { readonly cooked?: unknown; readonly raw?: unknown };
+  if (typeof valueRecord.cooked === "string") {
+    return valueRecord.cooked;
+  }
+  if (typeof valueRecord.raw === "string") {
+    return valueRecord.raw;
+  }
+  return null;
+}
+
+/**
+ * 递归拒绝静态可判的 `import("…/tool")`。
+ *
+ * 官方 transform 只处理 `ImportDeclaration`；动态导入会被它改写成空说明符，rolldown 随后
+ * 报 `RESOLVE_ERROR Could not resolve ''`——构建确实失败，但错误不可读。这里在改写前点名，
+ * 把「为什么不支持」写清楚。不能用 `ast.body` 顶层遍历：`import()` 通常嵌在声明或表达式里。
+ * @param value - AST 节点、数组或标量
+ * @param id - 当前模块 id
+ * @param seen - 防环集合（AST 正常无环，防御性保留）
+ */
+function assertNoDynamicToolImport(
+  value: unknown,
+  id: string,
+  seen: WeakSet<object> = new WeakSet<object>(),
+): void {
+  if (value === null || typeof value !== "object") {
+    return;
+  }
+  if (seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      assertNoDynamicToolImport(item, id, seen);
+    }
+    return;
+  }
+  const node = value as { readonly type?: unknown; readonly source?: unknown };
+  if (node.type === "ImportExpression") {
+    const specifier = staticImportSpecifierOf(node.source);
+    if (specifier === SHARED_TOOL_SPECIFIER) {
+      throw new Error(
+        `${id} 动态 import("${SHARED_TOOL_SPECIFIER}") 不受支持；` +
+          "shared/tool 只允许静态具名导入，构建期要拆成 internal/tool/<module>。",
+      );
+    }
+  }
+  for (const child of Object.values(node)) {
+    assertNoDynamicToolImport(child, id, seen);
+  }
+}
+
+/**
  * 把 `/tool` 的源码导入收窄成官方 transform 能处理的纯值具名导入。
  *
  * 官方插件只按 member 重写，不认识 `importKind`；这里补四件它不覆盖的事：
@@ -523,6 +613,7 @@ function assertNoForwarding(ast: ToolAstProgram, forwarded: ReadonlySet<string>,
  *   3. 拒绝把 `/tool` 的值再导出（`export … from` 与「先导入再导出」两种写法）；
  *   4. 校验每条值导入都在 tool-map 里，且名字能被官方插件路由。
  * 另外挡住官方插件根本不会处理的 `.mts` / `.cts` 值导入；纯类型导入仍可剥离。
+ * 静态可判的动态 `import("…/tool")` 由 `assertNoDynamicToolImport` 在改写前点名拒绝。
  * 剩下的纯值 import 仍保留 `/tool` 说明符，交给紧随其后的官方插件按 map 拆分。
  * @param options - 解析器与导出表
  * @returns Rolldown 插件
@@ -543,6 +634,7 @@ export function toolImportGuard(options: {
       // 预筛选会静默跳过守卫；而这里重建导入时写回的是字面说明符，官方插件的
       // 文本过滤随后就能命中。
       const ast = options.parseAst(code, { lang: kind.lang }, id);
+      assertNoDynamicToolImport(ast, id);
       const forwarded = new Set<string>();
       const edits: TextEdit[] = [];
       for (const node of ast.body) {

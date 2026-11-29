@@ -533,7 +533,7 @@ export interface CloseableBundle {
 export interface RolldownBundle extends CloseableBundle {
   readonly generate: (options: {
     format: "esm" | "cjs";
-    minify?: boolean;
+    minify?: MinifyOption;
     comments?: boolean | CommentsOptions;
     codeSplitting?: boolean;
     dynamicImportInCjs?: boolean;
@@ -548,6 +548,96 @@ export interface RolldownBundle extends CloseableBundle {
  * 导入，产物里没有它）。
  */
 export type RolldownFactory = (options: InputOptions) => Promise<RolldownBundle>;
+/**
+ * 标识符压缩的细档：只暴露 rolldown `mangle` 对象里与线协议有关的两项。
+ *
+ * `reserved` 是**保住 Typert wire 名**的唯一粒度：本工作区的设置卡走"服务方法"通道，
+ * 没有 strict 生成定义时网关按 `Function.prototype.toString` 读形参名当参数键，而前端
+ * 按同一个名字组包。把 Remote 方法的形参名列进来，名字不被改名，协议就还是原来那份，
+ * 其余标识符照压。实测（scrapling 的宿主产物）列出 `["request","_request"]` 之后，
+ * 体积与完全不保留时只差 253 B：250,106 → 206,441 B（raw）、70,593 → 63,028 B（gzip）。
+ */
+export interface MangleTuning {
+  /** 不许被改名、且已经叫这些名字的绑定保持原名（等价 terser 的 `mangle.reserved`）。 */
+  readonly reserved?: string[];
+  /** 保留函数 / 类的 `name` 属性。 */
+  readonly keepNames?: boolean | { readonly function: boolean; readonly class: boolean };
+}
+
+/** 压缩档位里的 `mangle`：布尔，或带保留名单的 {@link MangleTuning}。 */
+export type MangleOption = boolean | MangleTuning;
+
+/**
+ * 压缩档位：`true` 全压、`false` 不压，或显式控制 `compress` 与 `mangle`。
+ *
+ * 对象形态不是「更细的旋钮」这种可有可无的补充，而是唯一能表达「压缩但标识符不动」的写法。
+ * 宿主 Typert 网关在没有 strict 定义时按 `Function.prototype.toString` 读 Remote 方法的
+ * 参数名当 wire 名（`gateway/src/index.ts` 的 methodParameterNames），mangle 之后名字对不上，
+ * 设置卡的写路径会以 `gateway/arguments-invalid` 拒绝每一次调用——而构建一路成功退出。
+ * 实测 rolldown 两种形态：`{compress:true,mangle:false}` 保留 `request,second`，
+ * `true` 压成 `e,t`。
+ */
+export interface MinifyTuning {
+  /** 折叠空白与表达式；缺省 `true`。 */
+  readonly compress?: boolean;
+  /** 重命名局部标识符（含类方法参数）；缺省 `true`。 */
+  readonly mangle?: MangleOption;
+}
+
+/** 压缩档位：布尔全压/不压，或 {@link MinifyTuning}。 */
+export type MinifyOption = boolean | MinifyTuning;
+
+/**
+ * 缺省压缩档：折叠空白与表达式，但**保留标识符**。
+ *
+ * 为什么默认压：产物由装载器按 URL 取整份文本加载，注释与空白是真实的装载成本。实测同一份
+ * host 源码 431 KB → 250 KB（raw）、gzip 139 KB → 71 KB；再开 mangle 只再省 17.6% raw /
+ * 9.7% gzip，代价见下。
+ * 为什么默认不 mangle：宿主 Typert 网关在没有 strict 定义时按 `Function.prototype.toString`
+ * 读 Remote 方法的参数名当 wire 名，mangle 之后名字对不上，设置卡的写路径会以
+ * `gateway/arguments-invalid` 拒绝每一次调用，而构建一路成功退出。浏览器侧产物不经过那个
+ * 网关，写 `minify: true` 就行；宿主侧要开就写 `mangle: { reserved: [...] }`，把每个 Remote
+ * 方法的形参名列进去——名字留在原名上、wire 名照旧，其余标识符照压，实测只多 253 字节。
+ * 缺省不开的理由不是"收益不够"，是调用方的形参名只有调用方知道：默认值给不出那份名单，
+ * 而漏一个名字的失效是静默的。
+ */
+export const DEFAULT_MINIFY: MinifyTuning = { compress: true, mangle: false };
+
+/**
+ * 这一档是否在做压缩。
+ *
+ * 只决定注释要不要降到 legal-only；`{compress:false}` 是「保留标识符但也不折叠」，
+ * 那本来就不算压缩，注释照旧全留。对象缺 `compress` 时按 rolldown 的缺省（压缩）。
+ * @param minify - 调用方的声明
+ * @returns 是否压缩
+ */
+export function isCompressingMinify(minify: MinifyOption): boolean {
+  if (minify === true) {
+    return true;
+  }
+  if (minify === false) {
+    return false;
+  }
+  return minify.compress !== false;
+}
+
+/**
+ * 下发给 rolldown 的那一条 `minify` 键。
+ *
+ * `true` 必须保持**显式** `true`：各仓产物字节是逐字节比对的基线，rolldown 对
+ * 「显式缺省值」与「省略键」不承诺同形。对象原样透传。`false` 与缺省都省略键。
+ * @param minify - 调用方的声明
+ * @returns 要合并进 generate 选项的那一条片
+ */
+export function minifyOptionOf(minify: MinifyOption): { readonly minify?: true | MinifyTuning } {
+  if (minify === true) {
+    return { minify: true };
+  }
+  if (minify === false) {
+    return {};
+  }
+  return { minify };
+}
 
 /**
  * 异常路径上释放 rolldown bundle：close 失败只记日志，不覆盖调用方正在抛的原始错因。

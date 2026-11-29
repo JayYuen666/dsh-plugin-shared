@@ -29,7 +29,12 @@ import type {
 } from "../lib/build-client.ts";
 import type { CommentsOptions } from "rolldown";
 import type { ParseSourceAst } from "../lib/decorator-lowering.ts";
-import type { OutputItem, RolldownBundle, RolldownFactory } from "../lib/build-artifacts.ts";
+import type {
+  OutputItem,
+  MinifyOption,
+  RolldownBundle,
+  RolldownFactory,
+} from "../lib/build-artifacts.ts";
 
 /** 复用的高频字面量（sonarjs/no-duplicate-string 的去重范围）。 */
 const HEADER = "// h";
@@ -173,7 +178,7 @@ function stubRolldown(plan: StubPlan): { factory: RolldownFactory; calls: Rolldo
       // 与真实 bundle 的形状兼容（见 RolldownBundle 的属性式签名）。
       generate: async (generateOptions: {
         format: "esm" | "cjs";
-        minify?: boolean;
+        minify?: MinifyOption;
         comments?: boolean | CommentsOptions;
         codeSplitting?: boolean;
         dynamicImportInCjs?: boolean;
@@ -232,7 +237,7 @@ async function cleanup(...roots: readonly string[]): Promise<void> {
 }
 
 describe("buildHostEntries", () => {
-  it("单入口：产物 = 头 + 原正文；选项按缺省值下发且不做文本后处理", async () => {
+  it("单入口：产物 = 头 + 原正文；选项按缺省值（compress-only）下发且不做文本后处理", async () => {
     const { factory, calls } = stubRolldown({
       outputs: [[chunkOf("// ../lib/a.ts\nexport {};")]],
     });
@@ -255,6 +260,8 @@ describe("buildHostEntries", () => {
       assert.equal(call.options.plugins, undefined);
       assert.deepEqual(call.generateOptions, {
         format: "esm",
+        minify: { compress: true, mangle: false },
+        comments: LEGAL_COMMENTS,
         codeSplitting: false,
         dynamicImportInCjs: false,
       });
@@ -278,6 +285,44 @@ describe("buildHostEntries", () => {
       // 包名边界：前缀相同的另一个包不能被顺手外置成宿主模块表里不存在的键。
       assert.equal(externalMatches(call, "@jayyuen66/optional-pkg-extra"), false);
       assert.equal(externalMatches(call, "@jayyuen66/dsh-plugin-sharedx"), false);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("devDependencies 默认不外部化：只在 dev 段的包交给打包器", async () => {
+    // 八仓的形状：宿主包同时写在 peer 与 dev，peer 一侧已覆盖外部化需要；dev 若默认也外置，
+    // 「只在编译期出现、运行期该内联」的包会意外留成裸 require。
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot({
+      ...BASE_MANIFEST,
+      devDependencies: { "@fixture/dev-only": "1.0.0" },
+    });
+    try {
+      await buildHostEntries({ root, rolldown: factory, entries: HOST_ENTRIES });
+      assert.equal(externalMatches(soleCall(calls), "@fixture/dev-only"), false);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("externalizeDevDependencies: true 时 dev 段一起外置", async () => {
+    // 反过来的场合：插件 import 了宿主保证在场、却不声明 peer 的包。不外部化就会把宿主服务
+    // 实例复制进产物，Symbol 身份按模块实例计算，产物那份与宿主那份互不相认。
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot({
+      ...BASE_MANIFEST,
+      devDependencies: { "@fixture/dev-only": "1.0.0" },
+    });
+    try {
+      await buildHostEntries({
+        root,
+        rolldown: factory,
+        entries: HOST_ENTRIES,
+        externalizeDevDependencies: true,
+      });
+      assert.equal(externalMatches(soleCall(calls), "@fixture/dev-only"), true);
+      assert.equal(externalMatches(soleCall(calls), "@fixture/dev-only/sub"), true);
     } finally {
       await cleanup(root);
     }
@@ -321,6 +366,7 @@ describe("buildHostEntries", () => {
   });
 
   it("inline 未声明：构建前立即拒绝，不退化成整包仍 external", async () => {
+    const UNDECLARED_INLINE = "@jayyuen66/not-a-dependency/tool";
     const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
     const root = await fixtureRoot(BASE_MANIFEST);
     try {
@@ -329,7 +375,7 @@ describe("buildHostEntries", () => {
           root,
           rolldown: factory,
           entries: HOST_ENTRIES,
-          inline: ["@jayyuen66/not-a-dependency/tool"],
+          inline: [UNDECLARED_INLINE],
         }),
         /不属于依赖段/u,
       );
@@ -339,10 +385,22 @@ describe("buildHostEntries", () => {
           root,
           rolldown: factory,
           entries: HOST_ENTRIES,
-          inline: ["@jayyuen66/not-a-dependency/tool"],
+          inline: [UNDECLARED_INLINE],
           externalizeOptional: false,
         }),
         /不属于依赖段/u,
+      );
+      // dev 段被算进 externalNames 时拒绝文案必须把它列出来：读者照着提示找依赖段，
+      // 少列一段就会去 dependencies / peer 里空找。
+      await assert.rejects(
+        buildHostEntries({
+          root,
+          rolldown: factory,
+          entries: HOST_ENTRIES,
+          inline: [UNDECLARED_INLINE],
+          externalizeDevDependencies: true,
+        }),
+        /dependencies \/ peerDependencies \/ optionalDependencies \/ devDependencies/u,
       );
       assert.equal(calls.length, 0);
     } finally {
@@ -393,6 +451,26 @@ describe("buildHostEntries", () => {
     }
   });
 
+  it("缺省档是 compress-only：不 mangle，注释降到 legal-only", async () => {
+    // 缺省压缩是 0.3.1 的变更：装载器按 URL 取整份文本，注释与空白是真实装载成本。
+    // 缺省不 mangle 是承重判据——没有 strict 定义的宿主侧产物（程序化 Remote 标记）需要
+    // 保留形参名，宿主按 Function.prototype.toString 读它当 wire 名。
+    const stub = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await buildHostEntries({ root, rolldown: stub.factory, entries: HOST_ENTRIES });
+      assert.deepEqual(soleCall(stub.calls).generateOptions, {
+        format: "esm",
+        minify: { compress: true, mangle: false },
+        comments: LEGAL_COMMENTS,
+        codeSplitting: false,
+        dynamicImportInCjs: false,
+      });
+    } finally {
+      await cleanup(root);
+    }
+  });
+
   it("minify 与 comments 的缺省联动与显式覆盖", async () => {
     const minified = stubRolldown({ outputs: [[chunkOf()]] });
     const bothGiven = stubRolldown({ outputs: [[chunkOf()]] });
@@ -436,6 +514,31 @@ describe("buildHostEntries", () => {
       const { resolve, plugins } = soleCall(extensionsAndPlugins.calls).options;
       assert.deepEqual(resolve?.extensions, [".ts", ".json"]);
       assert.deepEqual(plugins, [{ name: "p" }]);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("对象档 minify 原样透传：{compress:true,mangle:false} 不被折成布尔 true", async () => {
+    // 承重判据：宿主 Typert 网关在没有 strict 定义时按 Function.prototype.toString 读
+    // Remote 方法的参数名当 wire 名。折成 `minify: true` 会把 `request` 压成 `e`，
+    // 设置卡写路径全部以 gateway/arguments-invalid 拒绝，而构建照样成功。
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await buildHostEntries({
+        root,
+        rolldown: factory,
+        entries: HOST_ENTRIES,
+        minify: { compress: true, mangle: false },
+      });
+      assert.deepEqual(soleCall(calls).generateOptions, {
+        format: "esm",
+        minify: { compress: true, mangle: false },
+        comments: LEGAL_COMMENTS,
+        codeSplitting: false,
+        dynamicImportInCjs: false,
+      });
     } finally {
       await cleanup(root);
     }
@@ -625,8 +728,10 @@ describe("buildClientBundle", () => {
       ]);
       assert.deepEqual(call.generateOptions, {
         format: "cjs",
+        minify: { compress: true, mangle: false },
         codeSplitting: false,
         dynamicImportInCjs: false,
+        comments: LEGAL_COMMENTS,
       });
       assert.equal(call.closed, true);
     } finally {
@@ -691,6 +796,50 @@ describe("buildClientBundle", () => {
         format: "cjs",
         minify: true,
         comments: LEGAL_COMMENTS,
+        codeSplitting: false,
+        dynamicImportInCjs: false,
+      });
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("client 对象档 minify 原样透传（不折成布尔）", async () => {
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await buildClientBundle({
+        root,
+        rolldown: factory,
+        header: HEADER,
+        minify: { compress: true, mangle: false },
+      });
+      assert.deepEqual(soleCall(calls).generateOptions, {
+        format: "cjs",
+        minify: { compress: true, mangle: false },
+        comments: LEGAL_COMMENTS,
+        codeSplitting: false,
+        dynamicImportInCjs: false,
+      });
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("client 显式 minify: false：minify 与 comments 两个键都省略", async () => {
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await buildClientBundle({
+        root,
+        rolldown: factory,
+        header: HEADER,
+        minify: false,
+      });
+      // 不压缩时两个键都省略：rolldown 的缺省就是「不压 + 全留注释」，而显式写
+      // `comments: { legal: true }` 会与各仓逐字节比对既有产物的形状对不上。
+      assert.deepEqual(soleCall(calls).generateOptions, {
+        format: "cjs",
         codeSplitting: false,
         dynamicImportInCjs: false,
       });

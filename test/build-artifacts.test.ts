@@ -12,8 +12,10 @@ import {
   asRecord,
   closeQuietly,
   invokedDirectly,
+  isCompressingMinify,
   isRecord,
   maskNonCode,
+  minifyOptionOf,
   packageNameOf,
   readManifest,
   singleEntryChunk,
@@ -545,5 +547,27 @@ describe("invokedDirectly", () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("minify 档位", () => {
+  it("isCompressingMinify：布尔与对象两族都按 compress 判", () => {
+    // 期望值独立写明，不从实现推导：true 是压缩；false 不是；对象缺 compress 时按
+    // rolldown 缺省（压缩）；显式 compress:false 才是「保留标识符且不折叠」。
+    assert.equal(isCompressingMinify(true), true);
+    assert.equal(isCompressingMinify(false), false);
+    assert.equal(isCompressingMinify({ compress: true, mangle: false }), true);
+    assert.equal(isCompressingMinify({ mangle: false }), true);
+    assert.equal(isCompressingMinify({ compress: false }), false);
+  });
+
+  it("minifyOptionOf：true 显式、false 省略、对象原样", () => {
+    // true 必须保持**显式** true：各仓产物字节是逐字节比对的基线，省略键在 rolldown 里
+    // 不承诺同形。对象档逐字透传，那是 mangle:false 唯一的表达方式。
+    assert.deepEqual(minifyOptionOf(true), { minify: true });
+    assert.deepEqual(minifyOptionOf(false), {});
+    assert.deepEqual(minifyOptionOf({ compress: true, mangle: false }), {
+      minify: { compress: true, mangle: false },
+    });
   });
 });

@@ -676,6 +676,9 @@ describe("js plugin 规则表与插件实际规则集一致（上游改名/删�
     expect(UNTYPED_SCRIPT_OVERRIDES.files).toStrictEqual(["**/*.mjs"]);
     expect(UNTYPED_SCRIPT_OVERRIDES.rules?.["typescript/no-unsafe-call"]).toBe("off");
     expect(UNTYPED_SCRIPT_OVERRIDES.rules?.["typescript/no-non-null-assertion"]).toBe("off");
+    // promisify(execFile) 在无 program 的 .mjs 上会被推成 void 回调形状（tsc 同文件 0 错），
+    // 这条规则因此跟着 .mjs 一起豁免 —— 钉住这一位，别让后来的整理把它当无关项删掉。
+    expect(UNTYPED_SCRIPT_OVERRIDES.rules?.["typescript/strict-void-return"]).toBe("off");
   });
 
   it("prefer-static-regex 只在生产 override 里开启，且用例文件被排除在外", () => {
