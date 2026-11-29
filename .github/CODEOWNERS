@@ -1,0 +1,3 @@
+# 代码所有者：全仓归仓库所有者审。配合分支保护的 require_code_owner_reviews 生效；
+# solo 维护者注意：PR 作者无法自批，合并需要另一个账号的批准（admin 也被 enforce_admins 绑住）。
+* @JayYuen666
