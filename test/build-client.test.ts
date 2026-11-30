@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { buildClient } from "../build-client.mjs";
+import { CARD_UI_CSS } from "../lib/card-ui/styles.ts";
 
 const CLIENT_SURFACE = [
   "CARD_UI_CSS",
@@ -21,6 +23,7 @@ const CLIENT_SURFACE = [
   "LogPanel",
   "Meter",
   "NumberField",
+  "ProgressBar",
   "SaveBar",
   "Section",
   "Segmented",
@@ -73,6 +76,38 @@ describe("shared 客户端行", () => {
     };
     expect(pkg.description).toContain("必须保持开启");
     expect(pkg.description).toContain("停用后");
+  });
+
+  it("产物通过 meta.stylesheets 注册共享卡片样式", async () => {
+    interface Registration {
+      readonly meta?: () => {
+        readonly stylesheets?: Readonly<Record<string, { readonly text: () => string }>>;
+      };
+    }
+    let registration: Registration | undefined;
+    const out = await buildClient();
+    const context = {
+      window: {
+        __ModuleLoader__: {
+          load(value: Registration): void {
+            registration = value;
+          },
+        },
+      },
+    };
+    expect(() => {
+      runInNewContext(out, context);
+    }).not.toThrow();
+    expect(() => {
+      runInNewContext(out, context);
+    }).not.toThrow();
+    const sheets = registration?.meta?.().stylesheets;
+    expect(sheets).toBeDefined();
+    expect(Object.keys(sheets ?? {})).toStrictEqual(["card-ui.css"]);
+    expect(sheets?.["card-ui.css"]?.text()).toContain(".dsu-");
+    expect(out).toContain("const __DSH_CARD_UI_CSS__ =");
+    expect(out.split(JSON.stringify(CARD_UI_CSS))).toHaveLength(2);
+    expect(out.split(CARD_UI_CSS)).toHaveLength(1);
   });
 
   it("产物是宿主模块图的 UMD 行，id 与包名一致", async () => {

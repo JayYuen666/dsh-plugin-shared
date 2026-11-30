@@ -2,6 +2,21 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.2
+
+### Added
+
+- **客户端样式表注册（`buildClientBundle` / `buildClientArtifacts` 的 `stylesheets`）。** 构建器把每份 `{ text: () => string }` 求值后的正文嵌进模块注册项的 `meta.stylesheets`，宿主在渲染前安装；包启用样式隔离时再包进 `@scope`。shared 客户端行用这条路径注册 `CARD_UI_CSS`，消费仓也用它注册私有 CSS，客户端代码不再自行注入 `<style>`。旧 shared 会静默忽略该选项，所以依赖这条路径的消费仓必须使用本版或更晚的 shared。
+- **`ProgressBar`（`./client` 的 card-ui 导出）。** 原生 `<progress>` 包装：`value` 是 0–100 时画确定进度，省略或非有限数时画不确定进度；`label` 进无障碍名称。写给 alpha.3 起「用户等待或持续关注的耗时操作要有进度条」的插件开发指引。
+
+### Changed
+
+- 两份 README 的 card-ui 行补 `ProgressBar` 与 `ensureCardUiCss` 的兼容定位；`tool-events` 头的 PTC 类型说明改为「官方包自带 `SessionEventMap` 增补」，不再要求消费仓重复声明。
+
+### Tests
+
+- `test/build-client.test.ts` 与 `test/build-facets.test.ts` 覆盖 `stylesheets` 的嵌入位置、重复正文校验与两个构建入口；`test/card-ui-progress-bar.test.ts` 覆盖确定/不确定两态与无障碍属性。全量覆盖率四项 100%。
+
 ## 0.3.1
 
 ### Added

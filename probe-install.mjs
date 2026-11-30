@@ -18,7 +18,9 @@
 // 仅在 install-matrix（ubuntu）运行；npm 经 PATH 解析，不做平台垫片。
 // 说明符契约：`name` / `name@range` / `@scope/name@range`（按最后一枚 @ 拆，裸包名
 // 视为 `*`，供 oxlint vitest 这类「装最新」的探针位使用），以及 tarball 阶段的
-// `name@file:<路径>`；范围必须显式非空，未知选项一律拒绝。
+// `name@file:<路径>`；范围必须显式非空，未知选项一律拒绝。范围必须是**发布后可解析**的
+// 协议：工作区协议（`catalog:` / `workspace:`）只在 pnpm 工作区里有意义，npm 读不懂、
+// 探针目录也没有 catalog 可查，一律当场点名拒绝，别让它伪装成 registry 故障。
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -73,6 +75,15 @@ for (const spec of specs) {
   const [name, range] = at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, "*"];
   if (name.length === 0 || range.length === 0) {
     console.error(`probe-install: 说明符拆不出名字与范围：${spec}`);
+    process.exit(2);
+  }
+  // 工作区协议不是可安装范围：npm 会以 EUNSUPPORTEDPROTOCOL 退出，pnpm 会在没有 catalog 的
+  // 探针目录里报 ERR_PNPM_CATALOG_ENTRY_NOT_FOUND_FOR_SPEC。两种报错都不指向真正的调用方
+  // 错误（把 workspace 内写法喂给了发布面探针），所以在这里先判死。
+  if (/^(?:catalog|workspace):/u.test(range)) {
+    console.error(
+      `probe-install: ${name} 的范围是工作区协议（${range}）——探针只接受发布面范围，请读 peerDependencies 等已发布的字段`,
+    );
     process.exit(2);
   }
   manifest[depKey][name] = range;

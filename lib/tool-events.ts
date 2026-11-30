@@ -23,16 +23,13 @@
 //
 // ⚠ PTC 类型面的跨包边界：本包发运的是 dist/types/*.d.ts，官方包
 // `@deepseek-ai/dsh-tool-registry-ptc/types` 的裸说明符会存活进
-// `dist/types/tool-events.d.ts`。TypeScript 的模块增补按**物理模块身份**生效，shared 里的
-// `SessionEventMap` 增补不会自动落到消费仓的类型程序：消费方若要自己构造 PTC 事件
-// （测试夹具、自定义执行器）或引用这两个载荷类型，必须自己安装该包，并在本地
-// `declare module "@deepseek-ai/dsh-session/types"` 重复一次增补
-// （dsh-danger-guard 的 test/fixtures/events.ts 就是现成例子）。
+// `dist/types/tool-events.d.ts`。该官方声明文件自带 `SessionEventMap` 增补；
+// 消费仓只要能解析这枚包，就不必再重复 `declare module "@deepseek-ai/dsh-session/types"`。
 //
 // shared 把该包声明为 **optional peer**：只 import `./tool` 的值、不碰 PTC 载荷的消费仓
 // 不会被要求安装它；真正引用 PTC 载荷类型、或自己构造 PTC 事件的消费仓，才需要在自己的
-// devDependencies 里钉该包并在本地重复一次增补。`skipLibCheck` 会把 d.ts 里解析不到的
-// import 静默吞掉，所以“消费仓 tsc 绿”不等于增补在位。增补是否仍在 shared 自己的编译
+// devDependencies 里钉该包。`skipLibCheck` 会把 d.ts 里解析不到的 import 静默吞掉，
+// 所以“消费仓 tsc 绿”不等于该包在类型图里可解析。增补是否仍在 shared 自己的编译
 // 环境里由 test/tool-events-ptc-keys.ts 的键断言钉住；`tool/result.message` 的字段名由
 // test/tool-events-message-keys.ts 的编译期断言钉住。
 

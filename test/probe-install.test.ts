@@ -119,6 +119,21 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     }
   });
 
+  it("工作区协议的范围（catalog:/workspace:）当场拒绝，不碰 npm、不写 manifest", async () => {
+    const fx = await makeFixture();
+    try {
+      for (const spec of ["react-dom@catalog:", "ms@workspace:^"]) {
+        const result = fx.run([spec]);
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("工作区协议");
+      }
+      expect(readManifest(fx.dir).devDependencies).toBeUndefined();
+      await expect(fx.calls()).resolves.toStrictEqual([]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("未知选项直接拒绝，不碰 npm", async () => {
     const fx = await makeFixture();
     try {

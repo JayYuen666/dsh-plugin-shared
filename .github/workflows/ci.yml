@@ -206,11 +206,14 @@ jobs:
           # npm 不会自动装。探针按消费者实际提供的宿主运行时装上它，否则这一条子路径会以
           # ERR_MODULE_NOT_FOUND 误报，看起来像发布产物缺入口。
           react_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').peerDependencies.react")
-          # `./client` 的省略格浮层经 `createPortal` 静态 import `react-dom`。它只在
-          # devDependencies（宿主平台模块在运行期与 react 同一位供应，产物保持裸说明符），
-          # npm 与 pnpm 都不会自动装；探针按装进来的那份 manifest 的 devDependencies 范围
-          # 装上它，否则 card-ui 子路径在装载期 ERR_MODULE_NOT_FOUND，看起来像发布产物缺入口。
-          reactdom_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').devDependencies['react-dom']")
+          # `./client` 的省略格浮层经 `createPortal` 静态 import `react-dom`。宿主平台模块在
+          # 运行期与 react 同一位供应，产物保持裸说明符，npm 与 pnpm 都不会自动装；探针按
+          # 消费者的宿主运行时窗口（peerDependencies 的 `^19.3.1`）装上它，否则 card-ui 子路径
+          # 在装载期 ERR_MODULE_NOT_FOUND，看起来像发布产物缺入口。
+          # 不能读 devDependencies：本仓按伞根口径把它写成 `catalog:`，而 npm pack 不认识这个
+          # 协议、会把它原样留在 tarball 里；拼出 `react-dom@catalog:` 只会让 npm 报
+          # EUNSUPPORTEDPROTOCOL（2026-11-30 的 install-matrix 就是这么红的）。
+          reactdom_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').peerDependencies['react-dom']")
           # `./tool`（经 remote-marker）同样静态 import optional peer `@deepseek-ai/dsh-typert-protocol`；
           # npm 不装 optional peer，漏装时这一条子路径会在装载期 ERR_MODULE_NOT_FOUND。
           # 范围读自发布 manifest，不在 workflow 里抄版本。
@@ -421,8 +424,10 @@ jobs:
           typert_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').peerDependencies['@deepseek-ai/dsh-typert-protocol']")
           pnpm add -D "@deepseek-ai/dsh-typert-protocol@${typert_range}"
           # `./client` 同样静态 import `react-dom`（省略格浮层的 createPortal）；范围读自
-          # 发布 manifest 的 devDependencies，不在 workflow 里抄版本。
-          reactdom_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').devDependencies['react-dom']")
+          # 发布 manifest 的 peerDependencies（消费者宿主运行时窗口），不在 workflow 里抄版本。
+          # 与 npm 侧同理：devDependencies 里是 `catalog:`，探针目录没有 catalog 可解析，
+          # 会报 ERR_PNPM_CATALOG_ENTRY_NOT_FOUND_FOR_SPEC。
+          reactdom_range=$(node -p "require('./node_modules/@jayyuen66/dsh-plugin-shared/package.json').peerDependencies['react-dom']")
           pnpm add -D "react-dom@${reactdom_range}"
           # 不能只停在「装上了」：publish.yml 真正用的发布器是 pnpm，npm 侧那套逐子路径
           # import 与消费方类型探测在这里必须再跑一遍，否则 pnpm 布局下的解析差异无人看。

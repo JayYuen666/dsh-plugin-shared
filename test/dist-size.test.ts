@@ -121,8 +121,11 @@ const RUNTIME_BUDGET_BYTES = 82_500;
  *  （`remoteMounterOf` / `parseOrThrow`）、超时与夹位件，不再按 `./tool/*` 深引；
  *  shared 的 UMD 因此承载这几份公共实现，实测 63569 B。宿主运行期件未进入这条行。
  *  宿主侧子路径（`skill` / `placeholder`）不进这条 bundle。
+ *  再一轮 64000 → 65000 B（+1000）：客户端样式改经 `meta.stylesheets` 注册；构建期把
+ *  元数据与 factory 里的两份 CSS 字面量合并为单个外层常量，实测 64416 B。增量只含
+ *  宿主样式注册外壳，没有把宿主运行期件打进这条行。
  *  受影响的公共面：无（常量只在本用例内）；同步面：README 的 "What ships"。 */
-const CLIENT_BUDGET_BYTES = 64_000;
+const CLIENT_BUDGET_BYTES = 65_000;
 /** 宿主运行期不装载客户端 bundle：UMD 由模块图在浏览器侧按行提供，ESM 只是 Node 测试与类型声明的入口。 */
 const HOST_RUNTIME_EXCLUDE = new Set(["client.js", "client-entry.js"]);
 /** 配置产物预算（在实测值上加一档取整）。构建期才加载，但整个 dist 都在 files 白名单里，一并计入 tarball。
