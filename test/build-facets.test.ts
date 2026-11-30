@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { buildHostEntries } from "../lib/build-host.ts";
 import {
   buildClientArtifacts as buildClientArtifactsRaw,
@@ -734,6 +735,91 @@ describe("buildClientBundle", () => {
         comments: LEGAL_COMMENTS,
       });
       assert.equal(call.closed, true);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("未传 stylesheets 与空表都保持旧外壳字节不变", async () => {
+    const plan = { outputs: [[chunkOf(ENTRY_BODY)]] } as const;
+    const first = stubRolldown(plan);
+    const second = stubRolldown(plan);
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      const plain = await buildClientBundle({ root, rolldown: first.factory, header: HEADER });
+      const empty = await buildClientBundle({
+        root,
+        rolldown: second.factory,
+        header: HEADER,
+        stylesheets: {},
+      });
+      const expected = [
+        "// h",
+        "window.__ModuleLoader__.load({",
+        '  id: "@jayyuen66/fixture",',
+        "  factory: (require) => {",
+        "    'use strict';",
+        "    const module = { exports: {} };",
+        "    let exports = module.exports;",
+        "module.exports = 1;",
+        "    return module.exports;",
+        "  },",
+        "});",
+        "",
+      ].join("\n");
+      assert.equal(plain, expected);
+      assert.equal(empty, expected);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("stylesheets 生成延迟 meta，路径与 CSS 文本安全嵌入", async () => {
+    const { factory } = stubRolldown({ outputs: [[chunkOf(ENTRY_BODY)]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    const stylesheetPath = 'src/client/"quoted".css';
+    const css = '.dsu-x::before{content:"quoted";}\npath:"C:\\\\tmp";\u2028\u2029';
+    const secondPath = "src/client/second.css";
+    const secondCss = ".second{display:block}";
+    let produced = 0;
+    try {
+      const out = await buildClientBundle({
+        root,
+        rolldown: factory,
+        header: HEADER,
+        stylesheets: {
+          [stylesheetPath]: {
+            text: () => {
+              produced += 1;
+              return css;
+            },
+          },
+          [secondPath]: { text: () => secondCss },
+        },
+      });
+      interface Registration {
+        readonly meta?: () => {
+          readonly stylesheets?: Readonly<Record<string, { readonly text: () => string }>>;
+        };
+      }
+      let registration: Registration | undefined;
+      runInNewContext(out, {
+        window: {
+          __ModuleLoader__: {
+            load(value: Registration): void {
+              registration = value;
+            },
+          },
+        },
+      });
+      assert.ok(registration !== undefined);
+      assert.equal(typeof registration.meta, "function");
+      const sheets = registration.meta?.().stylesheets;
+      assert.ok(sheets !== undefined);
+      assert.deepEqual(Object.keys(sheets), [stylesheetPath, secondPath]);
+      assert.equal(sheets[stylesheetPath]?.text(), css);
+      assert.equal(sheets[secondPath]?.text(), secondCss);
+      assert.equal(produced, 1);
     } finally {
       await cleanup(root);
     }

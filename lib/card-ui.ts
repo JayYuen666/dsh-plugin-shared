@@ -30,6 +30,8 @@ export { KpiGrid, KpiTile } from "./card-ui/stats.ts";
 export type { KpiDelta } from "./card-ui/stats.ts";
 export { DataTable, Meter } from "./card-ui/table.ts";
 export type { DataTableColumn, DataTableRow, MeterTone } from "./card-ui/table.ts";
+export { ProgressBar } from "./card-ui/progress-bar.ts";
+export type { ProgressBarProps } from "./card-ui/progress-bar.ts";
 export { LogPanel } from "./card-ui/log-panel.ts";
 export type { LogPanelAction } from "./card-ui/log-panel.ts";
 export { Segmented } from "./card-ui/segmented.ts";

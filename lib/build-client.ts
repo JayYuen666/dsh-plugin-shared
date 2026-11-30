@@ -102,6 +102,11 @@ export interface ClientNameContext {
   readonly readSource: (relative: string) => Promise<string>;
 }
 
+/** 一份客户端样式：构建时求值文本，注册后由宿主延迟读取。 */
+export interface ClientStylesheetDescriptor {
+  readonly text: () => string;
+}
+
 /** client 侧构建的完整配置。 */
 export interface ClientBuildOptions {
   /** 包根绝对路径（调用方的 `import.meta.dirname`）。 */
@@ -126,7 +131,9 @@ export interface ClientBuildOptions {
   readonly header: string;
   /** 外置说明符全量清单（按包名边界匹配，逐项可以是子路径）。缺省 {@link REACT_RUNTIME_MODULES}。 */
   readonly externals?: readonly string[];
-  /** 压缩产物。缺省不压。对象档 `{compress,mangle}` 的用途见 build-host 的同名项。 */
+  /** 包内路径到样式描述的映射；文本在构建时安全嵌入，宿主通过 `meta.stylesheets` 延迟读取。 */
+  readonly stylesheets?: Readonly<Record<string, ClientStylesheetDescriptor>>;
+  /** 压缩产物。缺省使用 `DEFAULT_MINIFY`（compress-only）；对象档 `{compress,mangle}` 的用途见 build-host 的同名项。 */
   readonly minify?: MinifyOption;
   /** 保留注释。缺省跟随 minify（压缩则只留法律注释，不压缩则全留）。 */
   readonly comments?: boolean;
@@ -446,6 +453,7 @@ function chunkDepsOf(
  * @param body - 已改写的 chunk 正文
  * @param chunkFile - chunk 产物名；入口传 undefined
  * @param deps - 本产物同步依赖的同包 chunk 说明符
+ * @param stylesheets - 包内路径到样式描述的映射
  * @returns 完整产物正文
  */
 function wrapClientArtifact(
@@ -453,13 +461,19 @@ function wrapClientArtifact(
   body: string,
   chunkFile: string | undefined,
   deps: readonly string[],
+  stylesheets: Readonly<Record<string, ClientStylesheetDescriptor>> | undefined,
 ): string {
+  const sheets = Object.entries(stylesheets ?? {}).map(
+    ([sheetPath, sheet]) =>
+      `${JSON.stringify(sheetPath)}: { text: () => ${JSON.stringify(sheet.text())} }`,
+  );
   // JSON.stringify 负责转义：id 是拼进源码的字面量，手写引号在包名含引号/反斜杠时
   // 会让整个产物语法错误。
   const registration = [
     `  id: ${JSON.stringify(pkgName)},`,
     ...(chunkFile === undefined ? [] : [`  chunk: ${JSON.stringify(chunkFile)},`]),
     ...(deps.length === 0 ? [] : [`  deps: ${JSON.stringify(deps)},`]),
+    ...(sheets.length === 0 ? [] : [`  meta: () => ({ stylesheets: { ${sheets.join(", ")} } }),`]),
     "  factory: (require) => {",
     // 'use strict' 必须在指令序言里：外壳 的两条声明排在 chunk 之前，chunk 自带的
     // "use strict" 会被顶出序言，整份产物变成 sloppy 模式。
@@ -714,6 +728,7 @@ async function buildArtifact(
     compiled.body,
     plan.fileName === CLIENT_ENTRY_FILE ? undefined : plan.fileName,
     plan.deps,
+    options.stylesheets,
   );
   return {
     artifact: { fileName: plan.fileName, text: [options.header, shell].join("\n") },

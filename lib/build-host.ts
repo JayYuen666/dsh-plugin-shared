@@ -85,7 +85,7 @@ export interface HostBuildOptions {
   readonly rolldown: RolldownFactory;
   /** 入口表。每项单独一次构建：多输入会把公共依赖提成共享 chunk，这里要的是自包含单文件。 */
   readonly entries: readonly HostEntry[];
-  /** 压缩产物。缺省不压；装载器只 `import()` 文本，注释与空白是真实装载成本。
+  /** 压缩产物。缺省使用 `DEFAULT_MINIFY`（compress-only）；装载器只 `import()` 文本，注释与空白是真实装载成本。
    *  对象档 `{compress,mangle}` 用于「必须压缩但标识符不能动」的消费方：Typert 网关在
    *  没有 strict 定义时把 Remote 方法的参数名当 wire 名，mangle 之后写路径会被
    *  `gateway/arguments-invalid` 拒绝。 */

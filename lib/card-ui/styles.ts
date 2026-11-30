@@ -210,6 +210,7 @@ body[data-ds-dark-theme]{--dsu-ok-text:var(--dsw-static-green-400);--dsu-warn-te
 .dsu-meterFillOk{background:var(--dsu-ok-text)}
 .dsu-meterFillWarn{background:var(--dsu-warn-text)}
 .dsu-meterNum{flex:none;min-width:38px;text-align:right;font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
+.dsu-progress{display:block;width:100%;accent-color:var(--dsw-alias-state-business-primary)}
 .dsu-log{border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md,12px);overflow:hidden;background:var(--dsw-alias-markdown-code-block,var(--dsw-alias-bg-layer-3))}
 .dsu-logHead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:.5px solid var(--dsw-alias-border-l1);font-size:12px;color:var(--dsw-alias-label-secondary)}
 .dsu-logActions{margin-left:auto;display:flex;gap:2px}
