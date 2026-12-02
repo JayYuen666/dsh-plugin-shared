@@ -79,14 +79,23 @@ export function resolveLocale(raw: unknown): Locale {
  * @returns 归一后的 locale。
  */
 export function resolveLocalePreference(described: unknown): Locale {
-  // ⚠ 这里**刻意**用 Object.hasOwn 而不是直接下标（与 lib/record.ts 的 fieldOf 相反——
+  // ⚠ 这里**刻意**只认自有键而不是直接下标（与 lib/record.ts 的 fieldOf 相反——
   // 那边的原型链读取是有意为之的，cordis 服务方法挂在原型上）：本函数读的是 settings 的**用户
   // 配置值**，不是宿主服务对象，没有"从原型上检查能力"这种用法。带上原型读取时，
   // `Object.prototype.preference = "en"` 就能改掉全插件的界面语言（实测可复现）。
-  const raw =
-    isRecord(described) && Object.hasOwn(described, LOCALE_PREFERENCE_FIELD)
-      ? described[LOCALE_PREFERENCE_FIELD]
-      : undefined;
+  //
+  // 但 `Object.hasOwn` 与下标都会触发 Proxy 陷阱（getOwnPropertyDescriptor / get），
+  // 恶意或已撤销的 Proxy 会让它们抛 TypeError——而本函数的契约是「判不出来就退默认语言，
+  // 文案语言不该成为报错来源」。所以整段读取包在 try 里，异常按「取不到」处理。
+  let raw: unknown;
+  try {
+    raw =
+      isRecord(described) && Object.hasOwn(described, LOCALE_PREFERENCE_FIELD)
+        ? described[LOCALE_PREFERENCE_FIELD]
+        : undefined;
+  } catch {
+    raw = undefined;
+  }
   return resolveLocale(raw);
 }
 

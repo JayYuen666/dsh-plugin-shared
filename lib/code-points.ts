@@ -19,12 +19,15 @@ export function truncateCodePoints(text: string, maxChars: number): string {
   if (maxChars < 1 || Number.isNaN(maxChars)) {
     return "";
   }
+  // 预算先取整：预算写成 `2.5` 时 `counted >= 2.5` 要到 3 才成立，比承诺的多放行一个
+  // 码点；`slice()` 对小数预算本来也会截断，这里与它对齐成同一个整数口径。
+  const budget = Math.floor(maxChars);
   let end = 0;
   let counted = 0;
   // for..of 按码点迭代（每格 1–2 码元），与 `[...text].slice(…).join("")` 等价，
   // 但不触发 no-misused-spread / prefer-spread 两条互相打架的规则。
   for (const char of text) {
-    if (counted >= maxChars) {
+    if (counted >= budget) {
       break;
     }
     end += char.length;

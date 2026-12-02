@@ -23,7 +23,16 @@
 /** 一次插值能接受的值域：字符串、数字、`null`，或缺失（只有 `undefined` 算缺失）。 */
 export type PlaceholderValues = Readonly<Record<string, string | number | null | undefined>>;
 
-/** 占位符字形：一层花括号包住任意不含花括号的内容（键名可带点，见文件头）。 */
+/**
+ * 占位符字形：一层花括号包住任意不含花括号的内容（键名可带点，见文件头）。
+ *
+ * 回调里的键名取自**第一个位置捕获组**，这是与正则字面量的唯一耦合点：本正则只有
+ * `(?<key>…)` 一个捕获组，所以第二个实参就是键名（命名只是为了让正则自身可读）。
+ * 曾把它写成「从末尾的 groups 实参取名并判 `typeof key !== "string"`」——`String.replace`
+ * 的 groups 在类型上恒为可选，那条判据于是变成一段永远走不到的死分支（覆盖率门禁点名
+ * 才暴露）。往这个正则里**加捕获组**时必须同步改 {@link fillPlaceholders} 的签名，
+ * 否则键名会静默变成前一组的匹配——这条耦合写在这里，别指望类型检查能发现。
+ */
 const PLACEHOLDER = /\{(?<key>[^{}]+)\}/gu;
 
 /** 取到的值是否可以插进文案（只有 `undefined` 算缺失，`null` 照实渲染）。 */
@@ -41,6 +50,8 @@ function textOf(value: string | number | null | undefined): string | undefined {
  * @returns 插值后的文本。
  */
 export function fillPlaceholders(template: string, values: PlaceholderValues): string {
+  // 第二个实参就是那个唯一的捕获组（见 PLACEHOLDER 的说明）：按位置取而不是判 groups，
+  // 因为 `String.replace` 声明的 groups 恒为可选，判它只会得到一段走不到的分支。
   return template.replaceAll(PLACEHOLDER, (token: string, key: string): string => {
     const value = Object.hasOwn(values, key) ? values[key] : undefined;
     return textOf(value) ?? token;

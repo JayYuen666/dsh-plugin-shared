@@ -11,7 +11,7 @@
 // 遇到自有访问器、或 globalThis 原型链上的同名 setter 时，赋值可能成功却没有落下
 // 自有 token，清理时的普通读取又会执行 getter；结果是「守卫静默失效、两张卡重复
 // 挂载」或「token 留在 getter 后面，下一次永远 claim 不到」。这两种形态都由本模块
-// 的临时探针在 cordis 4.2.0-alpha.1 上实测过。
+// 的临时探针在 cordis 4.2.0-alpha.2 上实测过。
 //
 // 形态契约：flag 对应的自有槽只能是**可配置的数据属性**；访问器、占位协议之外的旧值
 // （number/string/object 一类）、以及需要认领的不可配置自有槽一律明确抛错，不静默
@@ -225,7 +225,9 @@ export function claimApply(ctx: CardApplyCtx, flag: string, label: string): bool
   const next: ClaimSlotDescriptor = {
     value: token,
     writable: previous?.writable ?? true,
-    enumerable: previous?.enumerable ?? true,
+    // 新建的槽默认不可枚举：原生全局量都不可枚举，而宿主快照、卡片检查器与消费方自己的
+    // 遍历会把可枚举的全局键一并抄走。认领既有槽时仍按原 descriptor 恢复。
+    enumerable: previous?.enumerable ?? false,
     configurable: true,
   };
   try {
@@ -240,7 +242,15 @@ export function claimApply(ctx: CardApplyCtx, flag: string, label: string): bool
     ctx.effect(
       () => () => {
         // 只清自己那枚：值与身份分开，旧实例迟到的 disposer 认不得新实例的 token。
-        releaseClaim(globalThis, flag, token, previous);
+        //
+        // 清理路径上不抛：claim 之后槽被外部改成不可配置时 `restoreClaimSlot` 会抛，而这里
+        // 已经是 Cordis 的 effect 清理——抛出去会中断同一 fiber 其余 effect 的清理，把「一个
+        // 全局标记键坏了」升级成「整张卡的其它清理全没跑」。此刻也恢复不了任何状态，只能吞掉。
+        try {
+          releaseClaim(globalThis, flag, token, previous);
+        } catch {
+          // 见上：槽已不可恢复，抛出只会连累同 fiber 的其余清理。
+        }
       },
       label,
     );

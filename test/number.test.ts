@@ -38,4 +38,26 @@ describe("clampInt", () => {
       expect(clampInt(value, 0, 10, 7)).toBe(7);
     }
   });
+
+  it("fallback 自己也走同一条钳制：小数被 trunc、越界被夹", () => {
+    // 直接返回 fallback 会让 `clampInt(NaN, 0, 10, 5.5)` 得到 5.5 —— 一个既不是整数、
+    // 也没被夹过的值，与 JSDoc 承诺的返回形态不符。
+    expect(clampInt(Number.NaN, 0, 10, 5.5)).toBe(5);
+    expect(clampInt(Number.NaN, 0, 10, 99)).toBe(10);
+    expect(clampInt(Number.NaN, 0, 10, -3)).toBe(0);
+  });
+
+  it("fallback 本身不是有限数时退回下界", () => {
+    // 闭区间里唯一无争议的取值：至少还是个合法整数，不会把 NaN 继续传下去。
+    expect(clampInt(Number.NaN, 2, 10, Number.NaN)).toBe(2);
+    expect(clampInt(Number.POSITIVE_INFINITY, 2, 10, Number.NEGATIVE_INFINITY)).toBe(2);
+  });
+
+  it("上下界写反时当场抛，不静默交出上界", () => {
+    // 旧实现经 `Math.min` 会返回 max —— 一个「看着合法、其实与意图相反」的数：
+    // 分页上界写成 0 会整页空掉，超时上界写成 1 会让每次请求当场判超时。
+    expect(() => clampInt(5, 10, 0, 0)).toThrow(/闭区间为空：min \(10\) 大于 max \(0\)/u);
+    // 越界与非法输入也先撞这条：前置条件不满足时没有正确取值可给。
+    expect(() => clampInt(Number.NaN, 10, 0, 1)).toThrow(TypeError);
+  });
 });

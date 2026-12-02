@@ -15,15 +15,26 @@ on:
     - cron: "23 4 * * 1"
   push:
     branches: [main]
-# 工作流级全只读；两个写权限只挂在 analysis job 上。
-permissions: read-all
+# schedule 与 push 两个入口会重叠（周一 cron 撞上主分支上的合并），单次跑数分钟，两次并行
+# 既浪费 runner 也会争抢同名 artifact 与 code scanning 的上传位置。组键带上事件名，取消只留给
+# push：cron 的结论要被 OpenSSF 收录，不该被一次 push 打断。
+concurrency:
+  group: scorecard-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+# 最小权限：唯一的 job 已在 job 级显式重写 permissions（job 级会完全覆盖工作流级），
+# 工作流级的 read-all 只会给出比所需更宽的读权限画像，这里收紧到它真正用得到的那一项。
+permissions:
+  contents: read
 jobs:
   analysis:
     name: scorecard analysis
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # publish_results: true 只在默认分支生效，所以在非默认分支上不跑这条。
-    if: github.event.repository.default_branch == github.ref_name
+    # 比完整 ref 而不是短名：github.ref_name 会剥掉 refs/heads/ 与 refs/tags/ 前缀，于是与
+    # 默认分支同名的 tag（例如 main）也会被判成「在默认分支上」，带着 id-token 与
+    # publish_results: true 跑一次。refs/heads/main 与 refs/tags/main 前缀不同。
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     permissions:
       security-events: write
       id-token: write

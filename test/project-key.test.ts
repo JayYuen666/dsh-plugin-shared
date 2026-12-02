@@ -87,6 +87,7 @@ describe("deriveProjectKey", () => {
     for (const value of [undefined, null, 42, {}, []]) {
       expect(deriveProjectKey(value, noFs)).toBe("default");
     }
+
     expect(deriveProjectKey("", noFs)).toBe("default");
     expect(deriveProjectKey("   ", noFs)).toBe("default");
     expect(deriveProjectKey("/", noFs)).toBe("default");
@@ -112,6 +113,7 @@ describe("deriveProjectKey", () => {
       realpath: (target: string): string => target.replace("/tmp/", "/private/tmp/"),
       sep: path.posix.sep,
     };
+
     expect(deriveProjectKey(TMP_SYMLINKED_PATH, viaSymlink)).toBe(
       deriveProjectKey("/private/tmp/x/proj", posixKey),
     );
@@ -127,6 +129,7 @@ describe("deriveProjectKey", () => {
       },
       sep: path.posix.sep,
     };
+
     expect(deriveProjectKey("/a/b/", hostile)).toBe("b-662b7b62");
     expect(deriveProjectKey("/a/b", hostile)).toBe(deriveProjectKey("/a/b", posixKey));
   });
@@ -136,6 +139,7 @@ describe("deriveProjectKey", () => {
       realpath: (): string => undefined as unknown as string,
       sep: path.posix.sep,
     };
+
     expect(deriveProjectKey("/a/b", missing)).toBe("b-662b7b62");
   });
 
@@ -153,7 +157,9 @@ describe("deriveProjectKey", () => {
     expect(deriveProjectKey(winPath("C:", "Users", "dev", "p"), winKey)).toBe(
       deriveProjectKey("C:/Users/dev/p", winKey),
     );
+
     const doubled = winPath("C:", "Users", "dev", "p") + path.win32.sep.repeat(2);
+
     expect(deriveProjectKey(doubled, winKey)).toBe(
       deriveProjectKey(winPath("C:", "Users", "dev", "p"), winKey),
     );
@@ -162,6 +168,7 @@ describe("deriveProjectKey", () => {
   it("Windows 盘符根 → default（不给根造一个冒充真实目录的桶）", () => {
     const root = winPath("C:", "");
     const rootOnly = { realpath: (): string => root, sep: path.win32.sep };
+
     expect(deriveProjectKey(root, rootOnly)).toBe("default");
   });
 
@@ -187,15 +194,31 @@ describe("deriveProjectKey", () => {
     expect(deriveProjectKey(extendedWinPath(VOLUME_GUID, "repo"), winKey)).toBe("repo-f86812d6");
   });
 
+  it("Windows 设备命名空间里的卷 GUID 根同样归 default（两个前缀都要认）", () => {
+    // `\\.\C:` 会在根判定那一步被折成盘符形，`\\.\Volume{...}` 折不动、原样留到根判据。
+    // 只认扩展形时它会落进 default 分支被当成普通目录，造出一个 `Volume{...}` 尾段的假键。
+    expect(deriveProjectKey(deviceWinPath(VOLUME_GUID), winKey)).toBe("default");
+    expect(deriveProjectKey(deviceWinPath(VOLUME_GUID, ""), winKey)).toBe("default");
+  });
+
+  it("Windows 上只剩分隔符的解析结果按根算，不产出空尾段键", () => {
+    // 注入 win32 语义解一个裸反斜杠：resolve 之后仍只有一个分隔符，norm 是空串。
+    // 此前它不落 atRoot，尾段取到空串，键成了 `-e3b0c442` 这种没有名字的形态。
+    expect(deriveProjectKey(path.win32.sep, winKey)).toBe("default");
+  });
+
   it("Windows UNC 共享根 → default（折完与 POSIX 两段目录同形，只能在折之前判）", () => {
     // 回归固定的是判断的**位置**：UNC 根合并后是 `/server/share`，与合法的 `/a/b` 无法区分，
     // 所以判断必须作用于合并分隔符之前的串。原先漏判时它生成了 `share-<hash>`。
     const shareRoot = `${path.win32.sep}${path.win32.sep}server${path.win32.sep}share`;
+
     expect(deriveProjectKey(shareRoot, winKey)).toBe("default");
     // 带尾分隔符是同一件事的另一种写法，一并固定。
     expect(deriveProjectKey(`${shareRoot}${path.win32.sep}`, winKey)).toBe("default");
+
     // 共享根下的真目录不受影响：判断不该把「两段」一刀切，也不该误伤合法子目录。
     const under = `${shareRoot}${path.win32.sep}proj`;
+
     expect(deriveProjectKey(under, winKey)).toMatch(/^proj-[0-9a-f]{8}$/u);
   });
 
@@ -203,14 +226,18 @@ describe("deriveProjectKey", () => {
     // 形态是「两个反斜杠 + 问号 + UNC + 两段」，两段判断直接比较会既不像根也不像目录，
     // 于是生成一个看起来合法的假键。
     const longShareRoot = `${path.win32.sep}${path.win32.sep}?${path.win32.sep}UNC${path.win32.sep}server${path.win32.sep}share`;
+
     expect(deriveProjectKey(longShareRoot, winKey)).toBe("default");
+
     // 共享根下的真目录仍按末段出键，判断不该把整条长路径一刀切。
     const under = `${longShareRoot}${path.win32.sep}proj`;
+
     expect(deriveProjectKey(under, winKey)).toBe("proj-9b80c12f");
   });
 
   it("POSIX 上反斜杠是合法文件名字符：不得当分隔符拆段", () => {
     const literalBackslashName = `/a/my${path.win32.sep}proj`;
+
     expect(deriveProjectKey(literalBackslashName, posixKey)).toBe(
       `my${path.win32.sep}proj-dc490cb2`,
     );

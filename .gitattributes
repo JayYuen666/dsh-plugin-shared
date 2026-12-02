@@ -1,8 +1,33 @@
 # 钉住行尾，不让 checkout 跟着平台走：Windows runner 上 Git for Windows 的机器级
 # core.autocrlf=true 会把工作树换成 CRLF，而 oxfmt 的 endOfLine 默认是 lf —— 于是
 # fmt:check 只在 windows 那一格把每个文件都判成未格式化（内容一字不差）。
+#
+# 二进制面显式排除：text=auto 靠「内容里有没有 NUL」猜，图标/字体/压缩产物这类没有 NUL
+# 的二进制会被当成文本做归一化，一旦有人往仓里加 png/ico/woff 就会静默改坏字节。
 * text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.zip binary
+*.tgz binary
+*.gz binary
 # Windows 批处理是唯一的 CRLF 例外：cmd.exe 对仅含 LF 的 .bat/.cmd 解析不可靠
 # （goto :label、多行括号块）。放在通配之后，后匹配者优先。
-*.bat text eol=crlf
-*.cmd text eol=crlf
+#
+# 用字符组而不是 *.bat：.gitattributes 的模式匹配大小写敏感（实测 core.ignorecase=true
+# 也救不了——git 只在索引层做大小写折叠，属性匹配逐字符比），而 Windows 侧来源的脚本
+# 常写成 INSTALL.BAT / BUILD.CMD，落到 *.bat 上会漏掉并回退成 eol=lf，正好复现这里的
+# 问题。字符组两种大小写都覆盖，且不需要逐枚枚举。
+#
+# 注意 eol 只作用于工作树：索引与打包内容仍是 LF。将来若有 .bat/.cmd 要随 npm 包分发，
+# 在 Linux runner 上打出来的那份就是 LF，cmd.exe 侧同样不可靠——需要时得在打包后单独
+# 转一遍行尾，而不是指望这条属性。
+*.[bB][aA][tT] text eol=crlf
+*.[cC][mM][dD] text eol=crlf

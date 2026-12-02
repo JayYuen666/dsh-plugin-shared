@@ -57,17 +57,23 @@ export async function buildConfig() {
     cwd: root,
     resolve: { extensions: [".ts", ".mjs", ".js"] },
   });
-  const { output } = await bundle.generate({
-    format: "esm",
-    entryFileNames: "[name].js",
-    chunkFileNames: "[name]-[hash].js",
-    // 同样压缩：配置产物是消费方构建期才加载的，但它整个 dist/ 都在 files 白名单里，
-    // 是本包最大的单个产物（oxlint.base 未压缩时远大于其余各件）。压掉的是规则表的注释与缩进，
-    // 对 oxlint 读取规则毫无影响——它读的是结构，不是排版。
-    minify: true,
-  });
-  // 与 build-host.mjs 相同：bundle 持有 worker 与句柄，用完显式关掉。
-  await bundle.close();
+  // 关掉 bundle 放在 finally 里：generate 抛错（入口解析失败、配置写错）时，只写在下一行的
+  // `await bundle.close()` 执行不到，rolldown 的 worker 与文件句柄会活到进程退出——构建失败
+  // 本来就只该留下一条报错，不该再叠一层「进程挂住不退出」。build-host.mjs 的 bundleGroup 同形。
+  let output;
+  try {
+    ({ output } = await bundle.generate({
+      format: "esm",
+      entryFileNames: "[name].js",
+      chunkFileNames: "[name]-[hash].js",
+      // 同样压缩：配置产物是消费方构建期才加载的，但它整个 dist/ 都在 files 白名单里，
+      // 是本包最大的单个产物（oxlint.base 未压缩时远大于其余各件）。压掉的是规则表的注释与缩进，
+      // 对 oxlint 读取规则毫无影响——它读的是结构，不是排版。
+      minify: true,
+    }));
+  } finally {
+    await bundle.close();
+  }
   const chunks = output.filter((item) => item.type === "chunk");
   if (chunks.length === 0) {
     throw new Error("rolldown generate returned no chunk output");

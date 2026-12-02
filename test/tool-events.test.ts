@@ -33,6 +33,9 @@ const RESULT_TYPE = "tool/result";
 /** 同上的 tool/call 字面量（坏事件构造点要用它，事件类型本身保持合法以证明是 data 的锅）。 */
 const CALL_TYPE = "tool/call";
 
+/** 一条合法 `edit` 调用正文；同一个形状在三条用例里复用，复制粘贴改一处漏一处就会失真。 */
+const EDIT_ARGS = '{"file_path":"/a.ts"}';
+
 /** apply_patch 的调用记录；不依赖任何 describe 状态，放在外层避免每次用例重建。 */
 const applyPatchCall = (input: string): ToolCallRecord => ({
   name: "apply_patch",
@@ -80,6 +83,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
   it("tool/call 的对象做深快照并逐层冻结；null/undefined/数组/数字回空对象但不标无效参数", () => {
     const raw = { nested: { a: 1 }, list: [1, 2], nil: null };
     const view = callArgsOf(raw);
+
     expect(view).toStrictEqual({
       arguments: { nested: { a: 1 }, list: [1, 2], nil: null },
       badArguments: false,
@@ -91,8 +95,10 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     expect(Object.isFrozen(view?.arguments)).toBe(true);
     expect(Object.isFrozen(view?.arguments["nested"])).toBe(true);
     expect(Object.isFrozen(view?.arguments["list"])).toBe(true);
+
     raw.nested.a = 2;
     raw.list.push(3);
+
     expect(view?.arguments).toStrictEqual({ nested: { a: 1 }, list: [1, 2], nil: null });
     expect(callArgsOf(null)).toStrictEqual({ arguments: {}, badArguments: false });
     expect(callArgsOf(undefined)).toStrictEqual({ arguments: {}, badArguments: false });
@@ -106,6 +112,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     const raw = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>;
     const view = callArgsOf(raw);
     const descriptor = Object.getOwnPropertyDescriptor(view?.arguments ?? {}, "__proto__");
+
     expect(descriptor?.value).toStrictEqual({ polluted: true });
     expect(Object.getPrototypeOf(view?.arguments)).toBe(Object.prototype);
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
@@ -115,6 +122,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     const raw = Object.create(null) as Record<string, unknown>;
     raw["a"] = 1;
     const view = callArgsOf(raw);
+
     expect(view).toStrictEqual({ arguments: { a: 1 }, badArguments: false });
     expect(Object.getPrototypeOf(view?.arguments)).toBe(Object.prototype);
   });
@@ -128,7 +136,9 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
         },
       },
     );
-    expect(callArgsOf(raw)).toStrictEqual({ arguments: {}, badArguments: false });
+
+    // 异常不进证据链，但这条调用仍要标成「参数读不出来」——与「参数为空」不是一回事。
+    expect(callArgsOf(raw)).toStrictEqual({ arguments: {}, badArguments: true });
   });
 
   it("非 JSON 值 Date / Map 由 structuredClone 隔离；冻结只覆盖 JSON 对象/数组", () => {
@@ -137,12 +147,15 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     const view = callArgsOf({ date, map });
     const clonedDate = view?.arguments["date"];
     const clonedMap = view?.arguments["map"];
+
     expect(clonedDate).toBeInstanceOf(Date);
     expect(clonedDate).not.toBe(date);
     expect((clonedDate as Date).getTime()).toBe(0);
     expect(clonedMap).toBeInstanceOf(Map);
     expect(clonedMap).not.toBe(map);
+
     const entry = (clonedMap as Map<string, { value: number }>).get("a");
+
     expect(entry).toStrictEqual({ value: 1 });
     expect(entry).not.toBe(map.get("a"));
     expect(Object.isFrozen(view?.arguments)).toBe(true);
@@ -154,6 +167,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     list[1] = { a: 1 };
     const view = callArgsOf({ list });
     const snapshot = view?.arguments["list"] as readonly unknown[];
+
     expect(snapshot).toHaveLength(3);
     expect(0 in snapshot).toBe(false);
     expect(1 in snapshot).toBe(true);
@@ -162,7 +176,10 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
   });
 
   it("不可结构化克隆的参数按空对象处理，不把异常抛进证据链", () => {
-    expect(callArgsOf({ fn: () => 1 })).toStrictEqual({ arguments: {}, badArguments: false });
+    // 参数退化成空对象，但必须标成「读不出来」：把它们读成「没有参数」会让编辑台账
+    // 记下一条没有路径的编辑，而这条调用其实带着一个函数参数。
+    expect(callArgsOf({ fn: () => 1 })).toStrictEqual({ arguments: {}, badArguments: true });
+    expect(ptcArgsOf({ fn: () => 1 })).toStrictEqual({ arguments: {}, badArguments: true });
   });
 
   it("数组循环保留环并冻结，不递归爆栈", () => {
@@ -170,6 +187,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     list.push(list);
     const view = callArgsOf({ list });
     const snapshot = view?.arguments["list"];
+
     expect(Array.isArray(snapshot)).toBe(true);
     expect((snapshot as readonly unknown[])[0]).toBe(snapshot);
     expect(Object.isFrozen(snapshot)).toBe(true);
@@ -179,6 +197,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
     const raw: Record<string, unknown> = {};
     raw["self"] = raw;
     const view = callArgsOf(raw);
+
     expect(view?.arguments["self"]).toBe(view?.arguments);
     expect(Object.isFrozen(view?.arguments)).toBe(true);
   });
@@ -186,6 +205,7 @@ describe("arguments 归一（经 toolEventRowsOf 这条公开接口）", () => {
   it("PTC 的 arguments 是已归一化值：对象深快照，字符串不二次解析、也不标语法错", () => {
     const raw = { nested: { a: 1 } };
     const view = ptcArgsOf(raw);
+
     expect(view).toStrictEqual({ arguments: { nested: { a: 1 } }, badArguments: false });
     expect(view?.arguments).not.toBe(raw);
     expect(view?.arguments["nested"]).not.toBe(raw.nested);
@@ -207,12 +227,13 @@ describe("scanToolEvents", () => {
     resetSeq();
     const events = [
       unrelated(),
-      call("c1", "edit", '{"file_path":"/a.ts"}'),
+      call("c1", "edit", EDIT_ARGS),
       result("c1"),
       call("c2", "grep", '{"pattern":"x"}'),
       result("c2", true),
     ];
     const { calls, results } = scanToolEvents(events);
+
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({ name: "edit", callId: "c1", seq: 1 });
     expect(calls[0]?.arguments).toStrictEqual({ file_path: "/a.ts" });
@@ -232,6 +253,7 @@ describe("scanToolEvents", () => {
       badEvent({ type: "weird/type", data: { name: "x" } }),
     ];
     const { calls, results } = scanToolEvents(events);
+
     expect(calls).toHaveLength(0);
     expect(results).toHaveLength(0);
   });
@@ -241,6 +263,7 @@ describe("scanToolEvents", () => {
     const events = [result("w0"), call("w1", "read", '{"file_path":"/w.ts"}')];
     const full = scanToolEvents(events);
     const sliced = scanToolEvents(events.slice(1));
+
     expect(full.calls[0]?.seq).toBe(1);
     expect(sliced.calls[0]?.seq).toBe(0);
     // 单条入口的 index 由调用方给：折叠侧传 event.seq，扫描侧传窗口下标，两者不保证同值。
@@ -256,6 +279,7 @@ describe("scanToolEvents", () => {
         data: { turn: 1, step: 1, name: "edit", arguments: '{"file_path":"/b.ts"}' },
       }),
     ]);
+
     expect(calls[0]?.callId).toBeUndefined();
     expect(calls[0]?.seq).toBe(0);
   });
@@ -270,7 +294,25 @@ describe("scanToolEvents", () => {
       badEvent({ type: "tool/call", data: { turn: 1, step: 1, name: "edit", arguments: 42 } }),
       call("b3", "edit", '{"file_path":"/ok.ts"}'),
     ]);
+
     expect(calls.map((row) => row.badArguments)).toStrictEqual([true, false, false, false]);
+  });
+
+  it("语法合法但做不了深快照的参数同样标 badArguments（语法那一支的宽严不变）", () => {
+    resetSeq();
+    const { calls } = scanToolEvents([
+      // 合法 JSON、根是对象，但里面带着一个函数——JSON 文本里不可能出现，只有防御性传入会。
+      call("s1", "edit", EDIT_ARGS),
+      badEvent({
+        type: "tool/call",
+        data: { turn: 1, step: 1, name: "edit", arguments: { file_path: "/a.ts", fn: () => 1 } },
+      }),
+      // 同一形状的 PTC 子调用：非待解析文本，但快照失败一样是该标出来的
+      ptcCall("rc1:ptc:9", "edit", { file_path: "/a.ts", fn: () => 1 }),
+    ]);
+
+    expect(calls.map((row) => row.badArguments)).toStrictEqual([false, true, true]);
+    expect(calls[1]?.arguments).toStrictEqual({});
   });
 
   it("识别 PTC 子调度事件：tool/ptc-dispatch-start → call、tool/ptc-dispatch → result（subCallId 配对）", () => {
@@ -285,6 +327,7 @@ describe("scanToolEvents", () => {
       ptcSettle("rc1:ptc:2", "grep", true),
     ];
     const { calls, results } = scanToolEvents(events);
+
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({ name: "read", callId: "rc1:ptc:1", seq: 1 });
     expect(calls[0]?.arguments).toStrictEqual({ file_path: "/a.ts" });
@@ -307,6 +350,7 @@ describe("scanToolEvents", () => {
         data: { name: "read", arguments: { file_path: "/a.ts" }, isError: false },
       }),
     ]);
+
     expect(calls).toHaveLength(0);
     expect(results).toHaveLength(0);
   });
@@ -320,6 +364,7 @@ describe("scanToolEvents", () => {
         data: { subCallId: "rc1:ptc:2", name: "read", isError: "false" },
       }),
     ]);
+
     expect(results).toHaveLength(0);
   });
 });
@@ -335,11 +380,13 @@ describe("失败身份读取（data.error）", () => {
       }),
       0,
     ).result;
+
     expect(rows?.error).toStrictEqual({
       name: "ApprovalError",
       code: "APPROVAL_REJECTED",
       reason: "user said no",
     });
+
     // reason 非字符串 → 字段不出现（保持可选字段的原始形状）
     resetSeq();
     const withoutReason = toolEventRowsOf(
@@ -352,6 +399,7 @@ describe("失败身份读取（data.error）", () => {
       }),
       0,
     ).result;
+
     expect(withoutReason?.error).toStrictEqual({ name: "AbortError", code: "ABORTED" });
   });
 
@@ -361,6 +409,7 @@ describe("失败身份读取（data.error）", () => {
       ptcSettle("rc1:ptc:1", "edit", true, { name: "AbortError", code: "ABORTED" }),
       0,
     ).result;
+
     expect(rows?.error).toStrictEqual({ name: "AbortError", code: "ABORTED" });
   });
 
@@ -376,6 +425,7 @@ describe("失败身份读取（data.error）", () => {
       }),
       0,
     ).result;
+
     expect(native?.isError).toBe(false);
     expect(native?.error).toBeUndefined();
 
@@ -384,6 +434,7 @@ describe("失败身份读取（data.error）", () => {
       ptcSettle("rc1:ptc:ok", "edit", false, { name: "WeirdError", code: "WEIRD" }),
       0,
     ).result;
+
     expect(ptc?.isError).toBe(false);
     expect(ptc?.error).toBeUndefined();
   });
@@ -446,6 +497,7 @@ describe("失败身份读取（data.error）", () => {
       }),
     ];
     const errors = scanToolEvents(malformed).results.map((row) => row.error);
+
     expect(errors.filter((error) => error !== undefined)).toStrictEqual([]);
   });
 });
@@ -458,17 +510,22 @@ describe("结果侧 meta（官方 data.meta）", () => {
       stopped: false,
     };
     const row = toolEventRowsOf(result("meta1", false, undefined, original), 0).result;
+
     expect(row?.meta).toStrictEqual(original);
     expect(row?.meta).not.toBe(original);
+
     const meta = row?.meta as {
       readonly diffs: readonly { readonly path: string }[];
       readonly stopped: boolean;
     };
+
     expect(meta.diffs[0]).not.toBe(original.diffs[0]);
     expect(Object.isFrozen(row?.meta)).toBe(true);
     expect(Object.isFrozen(meta.diffs)).toBe(true);
     expect(Object.isFrozen(meta.diffs[0])).toBe(true);
+
     original.diffs[0]!.path = "changed.ts";
+
     expect(meta.diffs[0]?.path).toBe("a.ts");
     expect(meta.stopped).toBe(false);
   });
@@ -489,6 +546,7 @@ describe("结果侧 meta（官方 data.meta）", () => {
       ptcSettle("rc1:ptc:meta", "apply_patch", false, undefined, { diffs: [] }),
       0,
     ).result;
+
     expect(row?.meta).toStrictEqual({ diffs: [] });
   });
 
@@ -499,6 +557,7 @@ describe("结果侧 meta（官方 data.meta）", () => {
       result("dag", false, undefined, { left: shared, right: shared }),
       0,
     ).result;
+
     expect(dag?.meta).toStrictEqual({ left: { a: 1 }, right: { a: 1 } });
     expect(dag?.callId).toBe("dag");
 
@@ -516,6 +575,7 @@ describe("结果侧 meta（官方 data.meta）", () => {
         }),
         0,
       ).result;
+
       expect(row?.callId).toBe("bad-meta");
       expect(row?.meta).toBeUndefined();
     }
@@ -525,6 +585,7 @@ describe("结果侧 meta（官方 data.meta）", () => {
 describe("成败位读取（经 toolEventRowsOf 这条公开接口）", () => {
   it("message.isError===true 判失败；false/缺失按成功（v4 message 级）", () => {
     resetSeq();
+
     expect(isErrorOf(result("r1", true))).toBe(true);
     expect(isErrorOf(result("r2", false))).toBe(false);
     // 官方 isError 可选：合法 message 缺位 = 成功；但 message 本身不可用不是同一件事。
@@ -545,6 +606,7 @@ describe("成败位读取（经 toolEventRowsOf 这条公开接口）", () => {
       badEvent({ type: RESULT_TYPE, data: { message: {} } }),
       badEvent({ type: RESULT_TYPE, data: { message: { source: { callId: "c" } } } }),
     ]);
+
     expect(results.map((row) => row.callId)).toStrictEqual(["c"]);
     expect(results[0]?.isError).toBe(false);
   });
@@ -557,11 +619,13 @@ describe("成败位读取（经 toolEventRowsOf 这条公开接口）", () => {
         data: { message: { source: { callId: "bad" }, isError: "false" } },
       }),
     ]);
+
     expect(results).toHaveLength(0);
   });
 
   it("非 tool/result 事件不产出结算行（PTC 的成败位在 data 顶层，由它自己的分支读）", () => {
     resetSeq();
+
     expect(
       isErrorOf(badEvent({ type: PTC_DISPATCH_TYPE, data: { isError: true } })),
     ).toBeUndefined();
@@ -576,6 +640,7 @@ describe("成败位读取（经 toolEventRowsOf 这条公开接口）", () => {
       type: RESULT_TYPE,
       data: { message: { source: { callId: "retired" }, content: [{ isError: true }] } },
     });
+
     expect(isErrorOf(retired)).toBe(false);
   });
 });
@@ -589,6 +654,7 @@ describe("editPathOf", () => {
       arguments: { command: "view", path: "/v.ts" },
       badArguments: false,
     };
+
     expect(editPathOf(viewCall)).toStrictEqual({ kind: "read-view", path: "/v.ts" });
   });
 
@@ -656,6 +722,7 @@ describe("apply_patch 目标解析", () => {
       "+new",
       "*** End Patch",
     ].join("\n");
+
     expect(applyPatchTargetsOf({ input: withoutMove })).toStrictEqual([
       { kind: "update", path: "e.ts" },
     ]);
@@ -672,7 +739,9 @@ describe("apply_patch 目标解析", () => {
 
   it("editPathsOf 交回全部写目标并去重，move 的源与目的都在表内", () => {
     expect(editPathsOf(applyPatchCall(patch))).toStrictEqual(["a.ts", "b.ts", "c.ts", "d.ts"]);
+
     const repeated = patch.replace("*** Delete File: d.ts", "*** Delete File: a.ts");
+
     expect(editPathsOf(applyPatchCall(repeated))).toStrictEqual(["a.ts", "b.ts", "c.ts"]);
   });
 
@@ -730,6 +799,7 @@ describe("scanToolEvents 坏事件容忍", () => {
       badEvent({ type: "no-data" }),
       badEvent({ data: { name: "edit" } }),
     ]);
+
     expect(calls).toHaveLength(1);
     // seq 取入参下标：空洞占位仍计，保证归因游标与事件流一致。
     expect(calls[0]?.seq).toBe(2);
@@ -752,8 +822,9 @@ describe("scanToolEvents 坏事件容忍", () => {
         data: { rootCallId: "r", parentCallId: "p", subCallId: "s1", arguments: {} },
       }),
       // 同流里的正常调用不受影响，且 seq 仍取入参下标
-      call("c3", "edit", '{"file_path":"/a.ts"}'),
+      call("c3", "edit", EDIT_ARGS),
     ]);
+
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ name: "edit", callId: "c3", seq: 3 });
   });
@@ -767,6 +838,7 @@ describe("scanToolEvents 坏事件容忍", () => {
       call("n1", "edit", '{"file_path":"/n.ts"}'),
     ] as unknown as SessionEvent[];
     const { calls } = scanToolEvents(withNull);
+
     expect(calls).toHaveLength(1);
     expect(calls[0]?.callId).toBe("n1");
     expect(calls[0]?.seq).toBe(1);
@@ -786,6 +858,7 @@ describe("scanToolEvents 坏事件容忍", () => {
         data: { turn: 1, step: 1, name: "edit", arguments: {}, callId: 5 },
       }),
     ]);
+
     expect(calls[0]?.callId).toBeUndefined();
     expect(results).toStrictEqual([]);
   });
@@ -809,11 +882,13 @@ describe("规模面：万级事件流", () => {
       }
     }
     const scanned = scanToolEvents(evs);
+
     expect(scanned.calls).toHaveLength(SCALE);
     expect(scanned.results).toHaveLength(SCALE);
     expect(scanned.calls[0]?.callId).toBe("c0");
     expect(scanned.calls[SCALE - 1]?.callId).toBe(`c${String(SCALE - 1)}`);
     expect(scanned.calls[0]?.arguments).toStrictEqual({ file_path: "/a/f0.ts" });
+
     // 两张表各自按事件位严格递增（不能因为剔掉了非工具事件就重新编号）。
     for (let i = 1; i < SCALE; i += 1) {
       expect(scanned.calls[i]!.seq).toBeGreaterThan(scanned.calls[i - 1]!.seq);
@@ -834,6 +909,7 @@ describe("规模面：万级事件流", () => {
       evs.push(call(id, "read", "{}"), result(id));
     }
     const scanned = scanToolEvents(evs);
+
     expect(scanned.calls).toHaveLength(SCALE);
     expect(scanned.calls.every((row) => row.name === "read")).toBe(true);
     // 滤掉坏事件不改变后续事件的串联键。

@@ -28,6 +28,16 @@ describe("asDisplayText", () => {
     expect(asDisplayText(null)).toBe("");
     expect(asDisplayText(1n)).toBe("");
   });
+
+  it("非有限数字也是脏读数：NaN 与正负 Infinity 都给空串", () => {
+    // String(NaN) 交出的是看起来合法的 "NaN"，下游回读成数字还得到 NaN——
+    // 与本函数拒掉 [object Object] 的理由同源。
+    expect(asDisplayText(Number.NaN)).toBe("");
+    expect(asDisplayText(Number.POSITIVE_INFINITY)).toBe("");
+    expect(asDisplayText(Number.NEGATIVE_INFINITY)).toBe("");
+    // 0 与 -0 是有限值，照旧是合法读数。
+    expect(asDisplayText(0)).toBe("0");
+  });
 });
 
 describe("escapeRegExp", () => {
@@ -40,6 +50,7 @@ describe("escapeRegExp", () => {
 
   it("转义后的片段能按字面量匹配原文", () => {
     const literal = "a+b(c)[d]";
+
     expect(new RegExp(escapeRegExp(literal), "u").test(literal)).toBe(true);
   });
 });

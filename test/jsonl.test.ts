@@ -20,7 +20,7 @@ const FOUR_LINES = "l5\nl6\nl7\nl8";
 const TWO_LINES = "l7\nl8";
 
 describe("shrinkJsonlTail（按字节上限对半保留尾部行段）", () => {
-  it("未发生裁剪 → 返回同一值（未超限，或超限但停在 ≤2 段/空段保护）", () => {
+  it("一次裁剪都没发生 → 返回同一值（首次判断就不成立）", () => {
     const text = "ab\ncd\n";
     assert.equal(shrinkJsonlTail(text, 4096), text);
     assert.equal(shrinkJsonlTail("", 0), "");
@@ -58,6 +58,14 @@ describe("shrinkJsonlTail（按字节上限对半保留尾部行段）", () => {
     assert.equal(shrinkJsonlTail("aaaa\n\n\n\nbbbb", 8), "bbbb");
     // 收紧到只剩两段时停手，也不会因为前导空行丢掉内容
     assert.equal(shrinkJsonlTail("aaaa\n\nbbbb\ncccc", 5), "bbbb\ncccc");
+  });
+
+  it(String.raw`只含空格或制表符的空行也算前导空行（与判空的 \S 口径一致）`, () => {
+    // 旧正则只认纯换行：对半起点落在 " " 上时一次都命中不了，结果留下一条 JSONL 无法解析
+    // 的空白首行，还白占了配额。HAS_CONTENT 用 \S 判空（把空格也算空白），两侧口径必须一致。
+    assert.equal(shrinkJsonlTail("aaaa\n \nbbbb", 6), "bbbb");
+    assert.equal(shrinkJsonlTail("aaaa\n\t\nbbbb", 6), "bbbb");
+    assert.equal(shrinkJsonlTail("aaaa\n \r\n\t\r\nbbbb", 6), "bbbb");
   });
 
   it("行尾是 CRLF 时同样收掉前导空行：旧实现只认 LF 前缀，遇到 CR 一次都命中不了", () => {

@@ -3,7 +3,7 @@
 import { setImmediate as yieldToMacrotask } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { settleLessonCall } from "../lib/lesson-bus.ts";
+import { isThenable, settleLessonCall } from "../lib/lesson-bus.ts";
 import { logged } from "./setup-logs.ts";
 
 interface Sink {
@@ -43,11 +43,13 @@ const callableShell = (): void => {
 
 /**
  * 一个**函数**同时也是 thenable。函数型 thenable 是脚手架生成代码里容易出现的形态，本仓 lint 默认禁它
- * （本包已就这一个用例文件按文件收窄关闭，见 oxlint.config.ts）。但 `isThenable` 必须认它——
+ * （只在下面造形状的两处按行定向放行，见 `unicorn/no-thenable` 的 disable 注释）。但 `isThenable` 必须认它——
  * 漏判的方向是不安全的：不挂出口的 rejection 会变成进程级未处理拒绝。
  */
 function functionThenable(): (() => void) & PromiseLike<never> {
   const thenable = callableShell;
+  // 这里必须真的把 then 挂到函数对象上，才能复现被测的函数型 thenable。
+  // oxlint-disable-next-line unicorn/no-thenable -- 造出被测形状，不是公开 API
   Object.defineProperty(thenable, "then", {
     value: (_onFulfilled?: unknown, onRejected?: (reason: unknown) => unknown): unknown =>
       (onRejected ?? rejectDirectly)(new Error("function-thenable down")),
@@ -75,6 +77,7 @@ describe("settleLessonCall", () => {
     settleLessonCall(() => {
       throw new Error("bus down");
     }, sink.take);
+
     expect(sink.reasons).toStrictEqual([expect.objectContaining({ message: "bus down" })]);
   });
 
@@ -82,6 +85,7 @@ describe("settleLessonCall", () => {
     const sink = collector();
     settleLessonCall(() => Promise.reject(new Error(ASYNC_DOWN)), sink.take);
     await Promise.resolve();
+
     expect(sink.reasons).toStrictEqual([expect.objectContaining({ message: ASYNC_DOWN })]);
   });
 
@@ -89,6 +93,7 @@ describe("settleLessonCall", () => {
     const sink = collector();
     settleLessonCall(() => Promise.resolve("persisted"), sink.take);
     await Promise.resolve();
+
     expect(sink.reasons).toStrictEqual([]);
   });
 
@@ -97,12 +102,14 @@ describe("settleLessonCall", () => {
     for (const value of [undefined, "rules-not-persisted", null, 0]) {
       settleLessonCall(() => value, sink.take);
     }
+
     expect(sink.reasons).toStrictEqual([]);
   });
 
   it("返回没有 then 方法的对象 ⇒ 不当成可等待，也不挂出口", () => {
     const sink = collector();
     settleLessonCall(() => ({ receipt: "persisted" }), sink.take);
+
     expect(sink.reasons).toStrictEqual([]);
   });
 
@@ -113,6 +120,7 @@ describe("settleLessonCall", () => {
       reasons.push(reason);
     });
     await flushMicrotasks();
+
     expect(reasons).toHaveLength(1);
   });
 
@@ -127,12 +135,15 @@ describe("settleLessonCall", () => {
     expect(() => {
       settleLessonCall(() => Promise.reject(new Error(ASYNC_DOWN)), explodingSink);
     }).not.toThrow();
+
     await flushMicrotasks();
     // 两条失败路径都必须**留下记录**：失败处理自己抛错若被静默丢弃，排查时连"它抛过"都看不到。
     // 记录清单（test/setup-logs.ts）把 console 接管成记录，所以这里既断言得到、又不会把栈
     // 打印进测试报告——那正是这条用例当初留下的干扰输出。
     const records = logged();
+
     expect(records).toHaveLength(2);
+
     for (const record of records) {
       expect(record.level).toBe("error");
       expect(record.text).toContain("onFailure threw:");
@@ -159,9 +170,13 @@ describe("settleLessonCall", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+
     expect(unhandled).toStrictEqual([]);
+
     const records = logged();
+
     expect(records).toHaveLength(2);
+
     for (const record of records) {
       expect(record.level).toBe("error");
       expect(record.text).toContain("onFailure threw:");
@@ -169,23 +184,38 @@ describe("settleLessonCall", () => {
     }
   });
 
-  it("then 是敌意 getter（读它就抛）⇒ 这次探测本身算一次失败，落进同一个出口", async () => {
-    // isThenable 用 Reflect.get 读 then，而那次读就发生在 settleLessonCall 的 try 里，
-    // 于是"探测 thenable"失败被同步那条路接住。方向是安全的：宁可报一次失败，
-    // 也不能因为读不到 then 就判定"不是可等待对象"放过去——放过去等于不挂 rejection 出口。
+  it("then 是敌意 getter（读它就抛）⇒ 当作可等待值挂出口，失败只报一次", async () => {
+    // isThenable 用 Reflect.get 读 then，这一读可能抛（抛错 getter / 带 get 陷阱的 Proxy）。
+    // 判据把这种值**当成 thenable**：抛错说明这个对象上确实有人写了会执行逻辑的 then，
+    // 而漏挂出口的方向才是不安全的。于是它走异步那条路——await 再读一次 then 继续抛，
+    // 由 drainRejection 的 catch 接住，落到同一个 onFailure，且只报一次。
     const sink = collector();
     const hostile: object = {
+      // 敌意 getter 是被测形状本身：读 then 就抛，用来验证探测抛错时仍判成 thenable。
+      // oxlint-disable-next-line unicorn/no-thenable -- 造出被测形状，不是公开 API
       get then(): never {
         throw new Error("then getter 炸了");
       },
     };
+
+    // 判据本体先单独钉一次：抛错时**不向外抛**且**判成 thenable**。只由 settleLessonCall 观察
+    // 最终报一次是不够的——探测抛错被同步那条路接住时也「只报一次」，两种实现长得一样。
+    expect(() => isThenable(hostile)).not.toThrow();
+    expect(isThenable(hostile)).toBe(true);
     expect(() => {
       settleLessonCall(() => hostile, sink.take);
     }).not.toThrow();
+    // 走的是异步那条路：调用返回时还没有结论，落定后才报。
+    expect(sink.reasons).toHaveLength(0);
+
+    await flushMicrotasks();
+
     expect(sink.reasons).toHaveLength(1);
     expect(String(sink.reasons[0])).toContain("then getter 炸了");
+
+    // 再排空一轮：不得二次发送。
     await flushMicrotasks();
-    // 排空微任务后仍是那一条：不得二次发送。
+
     expect(sink.reasons).toHaveLength(1);
   });
 
@@ -196,6 +226,7 @@ describe("settleLessonCall", () => {
     const foreign: unknown = runInNewContext("Promise.reject(new Error(1))");
     settleLessonCall(() => foreign, sink.take);
     await flushMicrotasks();
+
     expect(sink.reasons).toHaveLength(1);
     expect((sink.reasons[0] as Error).message).toBe("1");
   });

@@ -53,7 +53,11 @@ import { isRecord } from "./record.ts";
  *  对后者传的是 tsc 写出的 JS —— 它是 TS 的子集，同一个解析器可以吃。
  *
  *  **解析失败必须抛错**：返回空 AST 或带 `errors` 的 Program 都会让判据静默漏掉装饰器，
- *  构建把非法 JS 当成功写出去。rolldown 的 `parseAst` 适配器已在 `errors.length > 0` 时抛错。 */
+ *  构建把非法 JS 当成功写出去。rolldown 的 `parseAst` 适配器已在 `errors.length > 0` 时抛错。
+ *
+ *  **节点必须带字符偏移 `start`/`end`**（rolldown/oxc 的节点天然带）：产物识别靠它们把 AST 节点
+ *  换成 0 基行号。没有偏移的节点会被当作「量不出行」跳过——注入样板的映射行于是摘不掉，
+ *  覆盖率门禁随后以一个不相干的「未覆盖行」报红。换成别的解析器时先确认它有这两个字段。 */
 export type ParseSourceAst = (code: string, id: string) => unknown;
 
 /** 预转换的执行链入参：只描述 tsc 入口。 */
@@ -74,7 +78,18 @@ const TMP_PREFIX = "dsh-decorators-";
 /** 声明文件不产出 JS：`.d.ts` / `.d.mts` / `.d.cts` 一律不进预转换。 */
 const DECLARATION_FILE = /\.d\.[cm]?ts$/u;
 
-/** TS 源后缀（`.ts` / `.mts` / `.cts`）。 */
+/** TS 源后缀（`.ts` / `.mts` / `.cts`）。
+ *
+ *  **`.tsx` 刻意不在其中**：本模块交给 tsc 的开关是 `--module preserve --noCheck`，要编 `.tsx`
+ *  还得给 `--jsx`，而在 `--jsx preserve` 下 tsc 的产物是 `.jsx`（不是 `.js`），整条「读产物 / 认后缀 /
+ *  拼 sourcesContent」的链路都要跟着分叉；`--jsx react` 又会把 `_jsx` 换成 `React.createElement`，
+ *  等于替消费方决定运行时。本包九个消费仓一个 `.tsx` 都没有，为一条没人走的路引入一份没被测过
+ *  的分支比「明确不支持」更糟。
+ *
+ *  这条排除的代价要写明：`.tsx` 里的标准装饰器不会在这里被降级，产物会是非法 JS 而构建报成功。
+ *  所以它**不是**「先不管」——带装饰器的实现请写成 `.ts`（装饰器与 JSX 本来也不会同时出现在同一个
+ *  声明上），或改用程序化 `markRemote`。判据侧也刻意不猜：注入的 `parseAst` 在九个消费仓里都把
+ *  `lang` 写死成 `"ts"`，拿它去解析 JSX 只会抛语法错，那种错误比「不支持」更难读。 */
 const TS_FILE = /\.[cm]?ts$/u;
 
 /** tsc 产物文件尾的源映射注释。只允许删**最后一条非空行**：模板字符串里也可能出现同形文本。 */
@@ -384,6 +399,10 @@ function generatedPlumbingLines(js: string, parseAst: ParseSourceAst, id: string
   const esDecorate = new Set<number>();
   const addNodeLines = (target: Set<number>, node: Record<string, unknown>): void => {
     const { start, end } = node;
+    // 两种「量不出行」分开读，但都只跳过、不抛：节点长度为 0（`end <= start`）是合法的空节点，
+    // 而偏移缺失说明 AST 不是真的来自解析器——那正是下面这条用例刻意喂进来的畸形输入。
+    // 二者都不会让任何行被误摘，所以这里没有「猜」的成分；真正的契约要求写在
+    // {@link ParseSourceAst} 的 JSDoc 上（偏移必须有，否则注入样板摘不掉）。
     if (typeof start !== "number" || typeof end !== "number" || end <= start) {
       return;
     }
@@ -744,17 +763,79 @@ export function tscFailureHeadOf(
   return null;
 }
 
+/** 本模块用到的 tsc 开关要求的主版本下限（`--ignoreConfig` 只有 TS 7 有）。 */
+const TSC_MIN_MAJOR = 7;
+
+/** 版本串的第一段（主版本）：只认纯数字，`"7-beta"` 这类读不出主版本的形状按「无从判断」放行。 */
+const MAJOR_SEGMENT = /^\d+$/u;
+
+/** 读 tsc 入口自己那份 `package.json` 的 `version`，够不到 {@link TSC_MIN_MAJOR} 时点名抛错。
+ *
+ *  为什么值得多读一次盘：消费方传进来的 `tscEntry` 来自它自己的 devDependency，各包各装一份，
+ *  所以「装了 TS 6」是一条真实存在的输入。那种情况下 tsc 会回 `TS5023 Unknown compiler option`，
+ *  与「构建脚本写错了」的报错长得一模一样；提前比一次主版本，把「换个版本的 tsc」这条出路直接
+ *  写进消息里。读不到（入口被改名、包被拍平到别处）就**放行**——这里的职责是给出更好的错因，
+ *  不是替调用方把关它装了哪份编译器。 */
+function assertTscVersion(tscEntry: string): void {
+  // 分两步拼路径：`readFileSync(path.join(path.dirname(…), …))` 三层嵌套会撞
+  // `unicorn/max-nested-calls`，而这里每一步都值得单独命名（读哪份 package.json 是可读性要点）。
+  const entryDir = path.dirname(tscEntry);
+  const manifestPath = path.join(entryDir, "..", "package.json");
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  } catch {
+    return;
+  }
+  // 只对**认得出是 typescript 自己的包**做比较：别的包（或测试造的空壳入口）旁边那份 package.json
+  // 与 tsc 版本无关，拿它的 version 判下限只会把合法入口判成过期。
+  if (!isRecord(manifest) || manifest["name"] !== "typescript") {
+    return;
+  }
+  const version: unknown = manifest["version"];
+  if (typeof version !== "string") {
+    return;
+  }
+  // 只认「第一段是纯数字」的形状：`Number("6.2.0")` 是 NaN（整串不是数字），拿它判下限会让这条
+  // 诊断对真实版本串永远不触发——`6.2.0` 与 `7.0.0` 都会静默放行，然后在 tsc 里以 TS5023 收场。
+  // 也不能用 `Number.parseInt(…, 10)`：它把 "7abc" 读成 7（接受前缀），而版本串的合法形状只有
+  // "7.0.2"，非纯数字开头应当判成「读不出主版本」而不是猜一个。
+  const [majorText = ""] = version.split(".");
+  if (!MAJOR_SEGMENT.test(majorText)) {
+    return;
+  }
+  const major = Number(majorText);
+  if (major < TSC_MIN_MAJOR) {
+    throw new Error(
+      `dsh-plugin-shared: 装饰器降级要求 TypeScript ${TSC_MIN_MAJOR} 及以上（${tscEntry} 是 ${version}）。` +
+        "本模块用到的 --ignoreConfig 只有 TS 7 才认识，旧版本会回 TS5023 Unknown compiler option。" +
+        "请把该仓的 typescript devDependency 抬到 7.x，或改用程序化 markRemote。",
+    );
+  }
+}
+
+/** 单次 tsc 调用的上限：超时会被 kill，缓冲兜住大批诊断（默认 1 MB 会在 ENOBUFS 里丢掉真错因）。 */
+const TSC_TIMEOUT_MS = 5 * 60 * 1000;
+const TSC_MAX_BUFFER = 32 * 1024 * 1024;
+
 /**
  * 跑一次 tsc；非零退出、信号终止或 spawn 失败都带完整 stdout/stderr 抛出。
  *
  * `--noCheck` 让“退出码”重新有意义：没有那条必然的 TS2307，非零就是真问题。成功路径即使
  * tsc 写了什么也不打印，保持构建与测试日志干净。
+ *
+ * `tscEntry` 由每个消费方从**自己的** devDependency resolve，所以这里的能力下限必须点名：
+ * `--ignoreConfig` 只有 TS 7（原生实现）才有，`--noCheck` 要 5.6+，`--target es2024` 要 5.4+。
+ * 低于这条线的 tsc 会回 `TS5023 Unknown compiler option`，那是一条指向开关而不是指向版本的
+ * 诊断——消费方只会看到「shared 报了个不认识的选项」。代价是这里多一次版本探测（读入口旁边的
+ * package.json 再比主版本），比对着一条不知所云的 TS5023 猜要便宜。
  * @param tscEntry - tsc 入口
  * @param outDir - 产物目录
  * @param source - 临时源文件
  * @returns stdout/stderr（成功路径也收着，供“没有产物”时拼错误）
  */
 function runTsc(tscEntry: string, outDir: string, source: string): TscRun {
+  assertTscVersion(tscEntry);
   const args = [
     tscEntry,
     "--ignoreConfig",
@@ -772,14 +853,18 @@ function runTsc(tscEntry: string, outDir: string, source: string): TscRun {
   const result = spawnSync(process.execPath, args, {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    timeout: TSC_TIMEOUT_MS,
+    maxBuffer: TSC_MAX_BUFFER,
   });
-  /* v8 ignore next 10 -- spawnSync 的 error 只在 Node 本身无法启动时出现；这里没有可注入的测试点 */
+  /* v8 ignore next 13 -- spawnSync 的 error 只在 Node 本身无法启动时出现；这里没有可注入的测试点 */
   if (result.error !== undefined) {
-    // spawnSync 在 error 时 runtime 会把 stdout/stderr 置空，而 @types/node 仍标成 string。
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- 见上：类型与 runtime 不一致
-    const stdout = result.stdout ?? "";
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- 同上
-    const stderr = result.stderr ?? "";
+    // spawnSync 出错时 Node 会把 stdout/stderr 置成 null，而 @types/node 仍标成 string——
+    // 直接写 `result.stdout ?? ""` 会被 `typescript/no-unnecessary-condition` 判成恒不成立的
+    // 空值检查。所以先按 runtime 的真实形状重述一次类型（`stdout` 可空），再走 `?? ""`：
+    // 判据看到的是「可能为空」，而 runtime 的 null 也确实被接住了，不必挂禁用指令。
+    const loose: { readonly stdout?: string | null; readonly stderr?: string | null } = result;
+    const stdout = loose.stdout ?? "";
+    const stderr = loose.stderr ?? "";
     throw new Error(
       `dsh-plugin-shared: 无法启动 tsc（${tscEntry}）：${result.error.message}。stdout：${stdout.trim() || "（空）"}；stderr：${stderr.trim() || "（空）"}`,
       { cause: result.error },
@@ -884,7 +969,14 @@ export function lowerStandardDecorators(
     // 语义在两条流水线里完全一致。覆盖率靠“这些生成行没有源映射”把它们排除，而不是靠改代码。
     return { code: stripped.code, map };
   } finally {
-    rmSync(tempRoot, { recursive: true, force: true });
+    // 清理失败不许盖掉结果：Windows 上杀毒/索引服务持有临时文件句柄时常回 EBUSY/EPERM，
+    // 那时 finally 里抛出的错误会**替换**调用的真实结局——成功路径变成一次假失败，
+    // 失败路径丢掉原始错因（`cause` 链才是排障入口）。临时目录由 OS 的 tmp 清理兜底。
+    try {
+      rmSync(tempRoot, { recursive: true, force: true });
+    } catch {
+      // 刻意吞掉：见上。
+    }
   }
 }
 

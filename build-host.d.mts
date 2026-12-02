@@ -16,4 +16,7 @@ export function materialize(
 ): Promise<{ artifacts: number; pruned: string[] }>;
 
 /** 各模块子路径名（`./internal/tool/*` 的 dist/<module>.js 来源）。 */
-export const facets: string[];
+export const facets: readonly string[];
+
+/** 构建编排模块清单：产物落 dist/build/，消费方是各包自己的 build-*.mjs 而不是插件运行时。 */
+export const buildFacets: readonly string[];

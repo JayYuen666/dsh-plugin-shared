@@ -64,19 +64,24 @@ export function numberBoundsOf(
  * @param value - 该格的新值
  * @returns 新的草稿层
  */
-export function withDraftField(
-  touched: Readonly<Record<string, unknown>>,
-  field: string,
-  value: unknown,
-): Record<string, unknown> {
+export function withDraftField<
+  Touched extends Readonly<Record<string, unknown>>,
+  Field extends string,
+  Value,
+>(touched: Touched, field: Field, value: Value): Touched & Record<Field, Value> {
   return { ...touched, [field]: value };
 }
 
 /**
- * 草稿优先、快照兜底：`Object.hasOwn(touched, field)` 为真时取草稿，否则取快照。
+ * 草稿优先、快照兜底：`Object.hasOwn(touched, field)` 为真时取草稿，否则取快照的自有键。
  *
  * 显式写 `undefined` 的草稿也会命中自有键，因此「用户清空」不会被快照值盖回去；
  * 这正是与 `diffTouched` 的 `undefined ≡ 缺失` 相反的一侧，两者配合才是完整语义。
+ *
+ * 快照一侧同样只认自有键：`Reflect.get` 会沿原型链读，字段名一旦来自数据（设置键由
+ * schema 驱动、也可能来自 profile 里的旧配置），`constructor` / `toString` 这类名字就会
+ * 把原型成员当成设置值显示出来。快照不是对象时（`null`、原始值）一律按缺席处理——
+ * 否则 `Reflect.get(null, key)` 会抛 TypeError，而这属于「读一张还没到的快照」，不是缺陷。
  * @param touched - 当前草稿层
  * @param value - 官方快照
  * @param field - 字段名
@@ -87,5 +92,16 @@ export function effectiveField(
   value: object,
   field: string,
 ): unknown {
-  return Object.hasOwn(touched, field) ? touched[field] : Reflect.get(value, field);
+  if (Object.hasOwn(touched, field)) {
+    return touched[field];
+  }
+  // `value` 的类型说是 `object`，但本函数的调用方里有 JS 消费者与测试替身（`card-form.test.ts`
+  // 就拿 `null` / `0` 当快照喂进来），所以运行期必须先按 unknown 收窄再判自有键——
+  // 直接 `Object.hasOwn(null, …)` 会抛 TypeError，而「读一张还没到的快照」不是缺陷。
+  // 写成局部常量而不是就地判 `value`，是为了让类型系统看到收窄动作（否则它按声明的 `object`
+  // 认为 `=== null` 恒假，`no-unnecessary-condition` 判红）。
+  const snapshot: unknown = value;
+  const readable =
+    typeof snapshot === "object" && snapshot !== null && Object.hasOwn(snapshot, field);
+  return readable ? Reflect.get(snapshot, field) : undefined;
 }

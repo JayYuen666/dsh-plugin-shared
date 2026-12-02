@@ -17,6 +17,12 @@ export interface RequireCallFacts {
   readonly asyncSpecifiers: readonly string[];
   /** 第一个实参不是字符串字面量的 `require.async(...)` 次数。 */
   readonly dynamicAsyncCalls: number;
+  /**
+   * callee 是 `require[<非字面量>]` 的次数：属性名要到运行时才知道，
+   * 既不能证明它是 `require.async`（chunk 加载器），也不能证明它不是。
+   * 构建期一律按「无法核对」计数，由调用方 fail-closed 拒绝。
+   */
+  readonly dynamicPropertyCalls: number;
 }
 
 /** `require(...)` 的两类调用。 */
@@ -97,25 +103,41 @@ function stringLiteralOf(node: unknown): string | undefined {
 }
 
 /**
- * 这是一个 require 调用吗？只认 `require(...)` 与 `require.async(...)`；
+ * callee 判定结果：两类已知调用、看起来像 require 成员但属性名读不出、以及无关调用。
+ *
+ * 第三档必须与「无关调用」分开：`require[k]("./x.js")` 在运行期可能正是
+ * `require.async`，把它读成「无关」等于给构建期门禁开一个静默洞口——产物引用了未声明
+ * 的 chunk 也照样全绿。这一类只能 fail-closed 计数。
+ */
+type CalleeFacts =
+  | { readonly kind: "call"; readonly call: RequireKind }
+  | { readonly kind: "opaque" }
+  | { readonly kind: "other" };
+
+/**
+ * 这是一个 require 调用吗？只认 `require(...)` 与 `require.async(...)`（含 `require["async"]`）；
  * `require.resolve(...)`、`obj.require(...)` 一类不算，避免把无关成员调用纳入判据。
  * @param callee - CallExpression 的 callee
- * @returns 调用种类；不是 require 调用时为 undefined
+ * @returns 判定结果；`opaque` 表示属性名不是字面量
  */
-function requireKindOf(callee: unknown): RequireKind | undefined {
-  const node = astNodeOf(callee);
-  let kind: RequireKind | undefined;
+function calleeFactsOf(callee: unknown): CalleeFacts {
   if (identifierNameOf(callee) === "require") {
-    kind = "static";
-  } else if (
-    node?.type === "MemberExpression" &&
-    node.computed !== true &&
-    identifierNameOf(node.object) === "require" &&
-    identifierNameOf(node.property) === "async"
-  ) {
-    kind = "async";
+    return { kind: "call", call: "static" };
   }
-  return kind;
+  const node = astNodeOf(callee);
+  if (node?.type !== "MemberExpression" || identifierNameOf(node.object) !== "require") {
+    return { kind: "other" };
+  }
+  if (node.computed !== true) {
+    return identifierNameOf(node.property) === "async"
+      ? { kind: "call", call: "async" }
+      : { kind: "other" };
+  }
+  const key = stringLiteralOf(node.property);
+  if (key === undefined) {
+    return { kind: "opaque" };
+  }
+  return key === "async" ? { kind: "call", call: "async" } : { kind: "other" };
 }
 
 /**
@@ -131,6 +153,7 @@ export function collectRequireCalls(ast: unknown): RequireCallFacts {
   const asyncSpecifiers: string[] = [];
   let dynamicStaticCalls = 0;
   let dynamicAsyncCalls = 0;
+  let dynamicPropertyCalls = 0;
 
   const recordRequire = (kind: RequireKind, args: readonly unknown[]): void => {
     const literal = stringLiteralOf(args.at(0));
@@ -151,14 +174,22 @@ export function collectRequireCalls(ast: unknown): RequireCallFacts {
 
   walkAst(ast, (node) => {
     const record = node as AstNode;
-    const kind = record.type === "CallExpression" ? requireKindOf(record.callee) : undefined;
-    if (kind !== undefined) {
+    const facts = record.type === "CallExpression" ? calleeFactsOf(record.callee) : undefined;
+    if (facts?.kind === "call") {
       const args = isArrayValue(record.arguments) ? record.arguments : [];
-      recordRequire(kind, args);
+      recordRequire(facts.call, args);
+    } else if (facts?.kind === "opaque") {
+      dynamicPropertyCalls += 1;
     }
     // 继续遍历：一次产物里的 require 调用可能有多条。
     return false;
   });
 
-  return { staticSpecifiers, dynamicStaticCalls, asyncSpecifiers, dynamicAsyncCalls };
+  return {
+    staticSpecifiers,
+    dynamicStaticCalls,
+    asyncSpecifiers,
+    dynamicAsyncCalls,
+    dynamicPropertyCalls,
+  };
 }

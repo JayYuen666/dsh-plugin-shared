@@ -54,6 +54,8 @@ const BARREL_EXEMPT = new Set([
   // 客户端专用子模块：只在插件客户端 bundle 里按子路径取用，根 barrel 不得把 react 带进来。
   "card-ui.ts",
   // 宿主入口在 barrel 之外再补 apply；客户端行是独立 bundle，不进根 barrel。
+  // 包名的单一真源：只被两个入口取值，根 barrel 没有通用消费方。
+  "package-name.ts",
   "plugin.ts",
   "client-entry.ts",
   // 工具侧单一入口：由 `./tool` 承载，不是根 barrel 的成员。
@@ -113,8 +115,10 @@ describe("lib/index 聚合导出", () => {
     const facetFiles = listed
       .filter((name) => name.endsWith(".ts"))
       .filter((name) => name !== BARREL_FILE && !BARREL_EXEMPT.has(name));
+
     // 空集不算通过：整片扫不到模块时这条检查什么都没量。
     expect(facetFiles.length, "lib/ 下没扫到切面").toBeGreaterThan(0);
+
     // 一次 Promise.all 取齐（基线 no-await-in-loop）；动态 import 对 TS 是 any，逐个收窄成取值形态。
     const surfaces = await Promise.all(
       [BARREL_FILE, ...facetFiles].map(async (file) => ({
@@ -127,15 +131,29 @@ describe("lib/index 聚合导出", () => {
     // barrel 固定是第一个（上面那个数组由我们自己排），所以不必 find；读空了要写明原因并判失败，
     // 否则下面整片短路成"真空为真"。
     const [barrelSide, ...facetSides] = surfaces;
+
     expect(barrelSide?.names.length, "lib/index.ts 没读到任何值导出").toBeGreaterThan(0);
+
     const barrelNames = new Set(barrelSide?.names);
+    const facetNames = new Set<string>();
     for (const surface of facetSides) {
       for (const exported of surface.names) {
+        facetNames.add(exported);
+
         expect(
           barrelNames.has(exported),
           `lib/${surface.file} 导出了 ${exported}，但 lib/index.ts 的 barrel 里没有它`,
         ).toBe(true);
       }
+    }
+    // 反向也要查：`export *` 打错文件名时 tsc 会红，但多写/写错的**名字**只有这条管得住。
+    // 少查这一半，barrel 可以导出任何东西（例如把已迁走的模块名留成一条悬空 re-export），
+    // 而上面那圈单向断言照样全绿——消费方拿到的是 `undefined` 而不是装载失败。
+    for (const exported of barrelNames) {
+      expect(
+        facetNames.has(exported),
+        `lib/index.ts 导出了 ${exported}，但没有任何切面模块导出它（清单自己腐烂了）`,
+      ).toBe(true);
     }
   });
 });

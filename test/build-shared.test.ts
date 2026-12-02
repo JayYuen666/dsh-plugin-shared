@@ -50,6 +50,7 @@ describe("build-shared", () => {
     it("原生 main 为 false 时不走 argv 回退（node -e 误判）", async () => {
       const file = await makeFile("entry.mjs");
       process.argv[1] = file;
+
       expect(isMainModule({ url: pathToFileURL(file).href, main: false })).toBe(false);
     });
 
@@ -60,6 +61,7 @@ describe("build-shared", () => {
     it("没有原生值时按 realpath 比较 argv[1] 与调用方 URL", async () => {
       const file = await makeFile("entry.mjs");
       process.argv[1] = file;
+
       expect(isMainModule({ url: pathToFileURL(file).href })).toBe(true);
     });
 
@@ -67,12 +69,14 @@ describe("build-shared", () => {
       const entry = await makeFile("entry.mjs");
       const other = await makeFile("other.mjs");
       process.argv[1] = other;
+
       expect(isMainModule({ url: pathToFileURL(entry).href })).toBe(false);
     });
 
     it("argv[1] 缺失时直接判 false", async () => {
       const file = await makeFile("entry.mjs");
       process.argv.length = 1;
+
       expect(isMainModule({ url: pathToFileURL(file).href })).toBe(false);
     });
 
@@ -80,12 +84,14 @@ describe("build-shared", () => {
       const file = await makeFile("entry.mjs");
       const dir = await makeDir();
       process.argv[1] = path.join(dir, "missing.mjs");
+
       expect(isMainModule({ url: pathToFileURL(file).href })).toBe(false);
     });
 
     it("调用方不是 file: URL 时判 false", async () => {
       const file = await makeFile("entry.mjs");
       process.argv[1] = file;
+
       expect(isMainModule({ url: "data:text/javascript,export{}" })).toBe(false);
     });
 
@@ -94,6 +100,7 @@ describe("build-shared", () => {
       const link = `${file}.link`;
       await symlink(file, link);
       process.argv[1] = link;
+
       expect(isMainModule({ url: pathToFileURL(file).href })).toBe(true);
     });
   });
@@ -101,6 +108,7 @@ describe("build-shared", () => {
   describe("createIsExternal", () => {
     it("按包名段外部化 dependencies 与 peerDependencies", async () => {
       const isExternal = await createIsExternal(await makeRoot(VALID_MANIFEST));
+
       expect(isExternal("@scope/pkg/sub")).toBe(true);
       expect(isExternal("plain/anything")).toBe(true);
       expect(isExternal("@scope/peer")).toBe(true);
@@ -113,6 +121,7 @@ describe("build-shared", () => {
         "vitest/config",
         "@scope/extra/sub",
       ]);
+
       expect(isExternal("react-dom/client")).toBe(true);
       expect(isExternal("vitest")).toBe(true);
       expect(isExternal("vitest/config")).toBe(true);

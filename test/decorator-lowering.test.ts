@@ -5,7 +5,7 @@
 // 的表现是只剩一句 ENOENT，看不出是 tsc 不在、参数不对，还是产物名推导错了。两者都不在
 // 任何现有用例的覆盖面上。
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire, SourceMap } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -63,6 +63,26 @@ const METADATA_PUBLISH = "Symbol.metadata, {";
 const TS_PATH = "/some/a.ts";
 
 /**
+ * 假 tsc 脚本的公共头：把 `node <entry> --outDir <dir> <source>` 的命令行拆成 outDir 与源路径。
+ * 三个桩（`fakeTsc` / `versionedTsc` / `mapOnlyTsc`）共用，改动只在这里发生一次。
+ */
+const TSC_STUB_HEAD = [
+  'const { mkdirSync, writeFileSync } = require("node:fs");',
+  'const path = require("node:path");',
+  "const args = process.argv.slice(2);",
+  'const outDir = args[args.indexOf("--outDir") + 1];',
+  "const source = args.at(-1);",
+  "mkdirSync(outDir, { recursive: true });",
+];
+
+/** 假 tsc 脚本的公共尾：由源文件后缀推产物后缀，并拼出产物绝对路径。 */
+const TSC_STUB_TAIL = [
+  'const base = path.basename(source).split(".")[0];',
+  'const ext = source.endsWith(".mts") ? ".mjs" : source.endsWith(".cts") ? ".cjs" : ".js";',
+  "const target = path.join(outDir, base + ext);",
+];
+
+/**
  * 拼一份最小合法映射（version/sources/names 齐全，只换 mappings）。
  * @param mappings - VLQ 串
  * @param names - name 表
@@ -101,15 +121,8 @@ async function fakeTsc(
   // 被 `node <entry> --outDir … <file>` 直接执行，故是 CommonJS 脚本而不是 TS：
   // 这一层要验的是降级逻辑，不该再依赖一次编译。
   const script = [
-    'const { mkdirSync, writeFileSync } = require("node:fs");',
-    'const path = require("node:path");',
-    "const args = process.argv.slice(2);",
-    'const outDir = args[args.indexOf("--outDir") + 1];',
-    "const source = args.at(-1);",
-    "mkdirSync(outDir, { recursive: true });",
-    'const base = path.basename(source).split(".")[0];',
-    'const ext = source.endsWith(".mts") ? ".mjs" : source.endsWith(".cts") ? ".cjs" : ".js";',
-    "const target = path.join(outDir, base + ext);",
+    ...TSC_STUB_HEAD,
+    ...TSC_STUB_TAIL,
     `const body = ${JSON.stringify(emit)};`,
     "writeFileSync(target, body);",
     ...(mapBody === null ? [] : [`writeFileSync(target + ".map", ${JSON.stringify(mapBody)});`]),
@@ -155,6 +168,41 @@ async function failingTsc(
 }
 
 /**
+ * 造一个旁边放着 `package.json` 的假 tsc 入口（真实 typescript 的布局：`node <pkg>/lib/tsc.js`）。
+ * 只用来验「版本下限」那一条诊断：`spec.name` 不是 `typescript` 时本模块必须放行，
+ * 是 `typescript` 但主版本不够时要点名抛错。
+ * @param spec - 写进那份 package.json 的字段（通常会含 name 与 version）
+ * @returns 入口路径与清理函数
+ */
+async function versionedTsc(
+  spec: { name?: string; version?: string | number },
+  emit = "",
+  mapBody: string | null = null,
+): Promise<{ entry: string; cleanup: () => Promise<void> }> {
+  const dir = await mkdtemp(path.join(tmpdir(), TMP_PREFIX));
+  await mkdir(path.join(dir, "lib"), { recursive: true });
+  await writeFile(path.join(dir, "package.json"), JSON.stringify(spec));
+  const entry = path.join(dir, "lib", "tsc.js");
+  await writeFile(
+    entry,
+    [
+      ...TSC_STUB_HEAD,
+      ...TSC_STUB_TAIL,
+      `const body = ${JSON.stringify(emit)};`,
+      "writeFileSync(target, body);",
+      ...(mapBody === null ? [] : [`writeFileSync(target + ".map", ${JSON.stringify(mapBody)});`]),
+      "",
+    ].join("\n"),
+  );
+  return {
+    entry,
+    cleanup: async () => {
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
  * 造一个只写 `.map`、不写 JS 的假 tsc：用来咬住“tsc 退出 0 但产物缺失”的那条失败链。
  * @param mapBody - 写进 `.map` 的正文
  * @returns 入口路径与清理函数
@@ -163,14 +211,8 @@ async function mapOnlyTsc(
   mapBody: string,
 ): Promise<{ entry: string; cleanup: () => Promise<void> }> {
   const script = [
-    'const { mkdirSync, writeFileSync } = require("node:fs");',
-    'const path = require("node:path");',
-    "const args = process.argv.slice(2);",
-    'const outDir = args[args.indexOf("--outDir") + 1];',
-    "const source = args.at(-1);",
-    'const base = path.basename(source).split(".")[0];',
-    'const ext = source.endsWith(".mts") ? ".mjs" : source.endsWith(".cts") ? ".cjs" : ".js";',
-    "mkdirSync(outDir, { recursive: true });",
+    ...TSC_STUB_HEAD,
+    ...TSC_STUB_TAIL,
     `writeFileSync(path.join(outDir, base + ext + ".map"), ${JSON.stringify(mapBody)});`,
     "",
   ].join("\n");
@@ -349,6 +391,14 @@ describe("要不要预转换：形状门槛", () => {
   it(".mts / .cts 也是 TS：形状门槛认它们（产物后缀由下一组用例盯）", () => {
     assert.equal(needsDecoratorLowering("/some/a.mts", DECORATED_LINE, PARSE_AST), true);
     assert.equal(needsDecoratorLowering("/some/a.cts", DECORATED_LINE, PARSE_AST), true);
+  });
+
+  it(".tsx 刻意不命中：这条排除是有意的，不是漏了", () => {
+    // 本模块的 tsc 参数里没有 --jsx，`--module preserve` 下还要再对产物后缀（.jsx）分叉一次。
+    // 九个消费仓没有一个 .tsx，为一条没人走的路引一份没被测过的分支比「明确不支持」更糟；
+    // 代价是 .tsx 里的标准装饰器不会被降级（产物非法而构建报成功），所以这条用例必须红几次，
+    // 让后来的人先读到「这是刻意排除」而不是先读到一条静默的构建成功。
+    assert.equal(needsDecoratorLowering("/some/a.tsx", DECORATED_LINE, PARSE_AST), false);
   });
 
   it("声明文件不命中（它不产出 JS）", () => {
@@ -860,6 +910,77 @@ describe("失败诊断：产物没出来时要说得出为什么", () => {
     } finally {
       await stub.cleanup();
       await cleanup();
+    }
+  });
+
+  it("tsc 版本低于下限时点名抛错，入口旁边的包名不是 typescript 则放行", async () => {
+    // `--ignoreConfig` 只有 TS 7 认识。旧版 tsc 会回 TS5023 Unknown compiler option，那条诊断
+    // 指向开关而不是版本，消费方只会看到「shared 报了个不认识的选项」。这里钉住更好的那条错因，
+    // 同时钉住**放行**那一侧：入口旁边的 package.json 若不是 typescript 自己的，那个 version
+    // 与编译器版本无关，拿它判下限会把合法入口判成过期。
+    const old = await versionedTsc({ name: "typescript", version: "6.2.0" });
+    try {
+      assert.throws(
+        () =>
+          lowerStandardDecorators(DECORATED_LINE, path.join(pkgDir, "x.ts"), {
+            tscEntry: old.entry,
+            parseAst: PARSE_AST,
+          }),
+        /要求 TypeScript 7 及以上（.*6\.2\.0）/u,
+      );
+    } finally {
+      await old.cleanup();
+    }
+    const unrelated = await versionedTsc(
+      { name: "not-typescript", version: "0.0.0" },
+      STUB_EMIT,
+      fakeMap("AAAA"),
+    );
+    try {
+      assert.doesNotThrow(() =>
+        lowerStandardDecorators(DECORATED_LINE, path.join(pkgDir, "x.ts"), {
+          tscEntry: unrelated.entry,
+          parseAst: PARSE_AST,
+        }),
+      );
+    } finally {
+      await unrelated.cleanup();
+    }
+  });
+
+  it("版本读不出主版本时放行：非字符串、以及首段不是纯数字", async () => {
+    // 判据只能对「认得出的版本」下手。`version: 7` 是数字、`"7abc.0.0"` 是带尾巴的串，
+    // 两者都读不出主版本——猜一个出来只会在真正的旧版本上给出错误结论，所以一律放行，
+    // 让 tsc 自己以 TS5023 收场（那条诊断至少指向真实的开关）。
+    const numeric = await versionedTsc(
+      { name: "typescript", version: 7 },
+      STUB_EMIT,
+      fakeMap("AAAA"),
+    );
+    try {
+      assert.doesNotThrow(() =>
+        lowerStandardDecorators(DECORATED_LINE, path.join(pkgDir, "x.ts"), {
+          tscEntry: numeric.entry,
+          parseAst: PARSE_AST,
+        }),
+      );
+    } finally {
+      await numeric.cleanup();
+    }
+    const prefixed = await versionedTsc(
+      { name: "typescript", version: "7abc.0.0" },
+      STUB_EMIT,
+      fakeMap("AAAA"),
+    );
+    try {
+      assert.doesNotThrow(() =>
+        lowerStandardDecorators(DECORATED_LINE, path.join(pkgDir, "x.ts"), {
+          tscEntry: prefixed.entry,
+          parseAst: PARSE_AST,
+        }),
+      );
+    } finally {
+      await prefixed.cleanup();
     }
   });
 

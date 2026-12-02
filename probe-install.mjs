@@ -7,8 +7,12 @@
 // 无法在 run 块内按哈希书写。折中：范围写进 package.json，先 npm install
 // --package-lock-only 解析出锁（这一步仍要从 registry 拉取包元数据，但不把包内容装进
 // node_modules），再 npm ci 按 lockfile 里记录的 integrity 校验包内容后安装。registry 与
-// file: tarball 条目在锁里都带 integrity（本探针只有这两类来源）；校验的是「装上的内容
-// 与锁一致」，不是「解析选中的版本已受信任」——动态兼容性探针刻意接受后者。
+// file: tarball 条目在锁里都带 integrity，但 npm ci 只对**带 integrity 的条目**真做哈希校验：
+// git 依赖只有 resolved 的 commit、部分 http tarball 视源而定，那类条目会在「已按 lockfile
+// 安装」的表象下静默失去校验。所以本次安装的收尾（见文件末尾）逐条回读 lockfile，要求每个
+// 声明过的依赖都有 node_modules/<name> 条目、且该条目带 integrity（link 条目没有内容可校验，
+// 放行）——「npm ci 退 0」不被当成校验过的证据。校验的是「装上的内容与锁一致」，不是
+// 「解析选中的版本已受信任」——动态兼容性探针刻意接受后者。
 // npm ci 不禁安装钩子：探针模拟的就是消费者的真实安装形状；install-matrix 是
 // contents: read 的只读作业（ci.yml 有明文），一次性探针目录是这里的边界。
 // npm ci 每次清空 node_modules 重装：分阶段调用时，后一阶段总携带此前积累的全部依赖；
@@ -21,6 +25,8 @@
 // `name@file:<路径>`；范围必须显式非空，未知选项一律拒绝。范围必须是**发布后可解析**的
 // 协议：工作区协议（`catalog:` / `workspace:`）只在 pnpm 工作区里有意义，npm 读不懂、
 // 探针目录也没有 catalog 可查，一律当场点名拒绝，别让它伪装成 registry 故障。
+// 装完还要回读 lockfile：npm ci 只校验带 integrity 的条目，而 git 依赖与部分 http tarball
+// 在锁里没有哈希（见文件末尾的校验段），"npm ci 退 0" 不等于"内容按哈希校验过"。
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -37,6 +43,14 @@ if (specs.length === 0) {
   console.error("probe-install: 没有依赖说明符，这道门等于没跑");
   process.exit(2);
 }
+
+// 包名要能安全地成为依赖表的一条**自有属性**。旧写法 `deps[name] = range` 在 name 是
+// `__proto__` 时命中的是 Object.prototype 上的 setter：字符串值被忽略、不产生自有属性，
+// 于是写出的 package.json 里根本没有这条依赖，探针"装了个寂寞"却全绿；`constructor` /
+// `prototype` 同族（会变成意料之外的自有属性）。赋值处改成一枚 defineProperty 兜底，这里
+// 再按 npm 的包名文法把这类名字当场拒掉——放行它们只会换一种方式静默。
+const RESERVED_DEP_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+const DEP_NAME = /^(?:@[\w.~-]+\/)?[\w.~-]+$/u;
 
 const manifestPath = path.join(process.cwd(), "package.json");
 let manifest;
@@ -57,6 +71,77 @@ if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)
 if (manifest.workspaces !== undefined) {
   console.error(
     "probe-install: package.json 带 workspaces——探针目录必须是独立工程，拒绝在 workspace 里改写",
+  );
+  process.exit(2);
+}
+
+// npm 会向上查找工作区根：探针目录若落在某个带 workspaces 的工程子目录里，`npm ci` 作用的是
+// 那个父工程，本目录的 package.json 改写就成了摆设，"拒绝在 workspace 里改写"的意图落空。
+// 沿 cwd 的祖先逐级查（到文件系统根为止）；祖先里某份 package.json 读不出/不是合法 JSON 时
+// npm 自己也会在那里失败，这里不吞掉，直接点名——否则"没找到工作区根"与"没敢读"会被读成
+// 同一件事，守卫在最需要它的那一态下静默。
+/**
+ * 从 `start` 的父目录一路向上，返回第一个带 workspaces 的 package.json 路径。
+ * @param {string} start - 起点目录（探针自己的目录）
+ * @returns {Promise<string | null>} 工作区根的 manifest 路径；一路到根都没有则 null
+ */
+async function ancestorWorkspaceOf(start) {
+  const chain = [];
+  for (let dir = path.dirname(start); ; dir = path.dirname(dir)) {
+    chain.push(dir);
+    if (path.dirname(dir) === dir) {
+      break;
+    }
+  }
+  // 先把要读的清单一次读齐（循环里不 await）：每一级都可能没有 package.json，ENOENT 是常态，
+  // 其余读失败要点名——npm 在那种树上也会失败，把「没找到工作区根」与「没敢读」混成一个结果，
+  // 守卫就会在最需要它的那一态下静默。
+  const manifests = await Promise.all(
+    chain.map(async (dir) => {
+      const candidate = path.join(dir, "package.json");
+      try {
+        return { candidate, text: await readFile(candidate, "utf8") };
+      } catch (error) {
+        const enoent = error !== null && typeof error === "object" && "code" in error;
+        if (enoent && error.code === "ENOENT") {
+          return null;
+        }
+        throw new Error(`probe-install: 祖先目录的 ${candidate} 读不出——${error.message}`, {
+          cause: error,
+        });
+      }
+    }),
+  );
+  for (const found of manifests) {
+    if (found === null) {
+      continue;
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(found.text);
+    } catch (error) {
+      throw new Error(
+        `probe-install: 祖先目录的 ${found.candidate} 不是合法 JSON——${String(error)}`,
+        {
+          cause: error,
+        },
+      );
+    }
+    if (
+      parsed !== null &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.workspaces !== undefined
+    ) {
+      return found.candidate;
+    }
+  }
+  return null;
+}
+const ancestorWorkspace = await ancestorWorkspaceOf(process.cwd());
+if (ancestorWorkspace !== null) {
+  console.error(
+    `probe-install: 探针目录的祖先 ${ancestorWorkspace} 带 workspaces——npm 会作用到那个父工程，拒绝在这里改写`,
   );
   process.exit(2);
 }
@@ -86,7 +171,25 @@ for (const spec of specs) {
     );
     process.exit(2);
   }
-  manifest[depKey][name] = range;
+  // 见上方 RESERVED_DEP_NAMES：保留名先拒（defineProperty 能让它们成为自有属性，但写进
+  // package.json 的依赖表本身就是非法输入，放行只会把故障推到 npm 的解析期）。
+  if (RESERVED_DEP_NAMES.has(name)) {
+    console.error(
+      `probe-install: ${spec} 的包名是保留名（${name}）——它会命中 Object.prototype 的同名属性，写进依赖表等于没写`,
+    );
+    process.exit(2);
+  }
+  if (!DEP_NAME.test(name)) {
+    console.error(`probe-install: ${spec} 的包名不符合 npm 包名文法：${name}`);
+    process.exit(2);
+  }
+  // defineProperty 而不是下标赋值：下标赋值对 `__proto__` 之类会走原型链，静默丢掉这一条。
+  Object.defineProperty(manifest[depKey], name, {
+    value: range,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 try {
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -117,3 +220,61 @@ for (const npmArgs of [
     process.exit(result.status);
   }
 }
+
+// ---- npm ci 之后的 lockfile 校验 ----
+//
+// 文件开头给出的保证是"装上的内容与锁一致、按 integrity 校验"。npm ci 只对锁里**带
+// integrity** 的条目真做哈希校验：git 依赖只有 resolved 的 commit、部分 http tarball 视源而定，
+// 这些来源会在"已按 lockfile 安装"的表象下静默失去校验（本探针正好接受发布 manifest 里的
+// 任意范围，git+https / https tarball 都在射程内）。所以这里不接受"npm ci 退 0"这一条证据：
+// 逐条回读 lockfile，要求 ① 每个声明过的依赖都真有 `node_modules/<name>` 条目，
+// ② 该条目要么是 link（本地链接，没有内容可校验），要么带字符串 integrity。任一不满足即失败
+// 并点名，让"没校验"与"校验过"再也长不成同一个样子。
+const lockPath = path.join(process.cwd(), "package-lock.json");
+let lock;
+try {
+  lock = JSON.parse(await readFile(lockPath, "utf8"));
+} catch (error) {
+  console.error(`probe-install: npm ci 之后读不出 ${lockPath}：${error.message}`);
+  process.exit(1);
+}
+if (lock === null || typeof lock !== "object" || Array.isArray(lock)) {
+  console.error("probe-install: package-lock.json 的顶层不是 JSON 对象");
+  process.exit(1);
+}
+const lockPackages = lock.packages;
+if (lockPackages === null || typeof lockPackages !== "object" || Array.isArray(lockPackages)) {
+  console.error("probe-install: package-lock.json 缺 packages 段（lockfileVersion 2+ 才有）");
+  process.exit(1);
+}
+const declaredNames = new Set([
+  ...Object.keys(manifest.dependencies ?? {}),
+  ...Object.keys(manifest.devDependencies ?? {}),
+]);
+const withoutEntry = [];
+const withoutIntegrity = [];
+for (const name of declaredNames) {
+  const entry = lockPackages[`node_modules/${name}`];
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    withoutEntry.push(name);
+    continue;
+  }
+  if (entry.link !== true && typeof entry.integrity !== "string") {
+    withoutIntegrity.push(name);
+  }
+}
+if (withoutEntry.length > 0) {
+  console.error(
+    `probe-install: 这些声明的依赖在 lockfile 里没有 node_modules/<name> 条目（等于没装）：${withoutEntry.join(" ")}`,
+  );
+  process.exit(1);
+}
+if (withoutIntegrity.length > 0) {
+  console.error(
+    `probe-install: 这些依赖的锁条目没有 integrity（npm ci 不会做哈希校验，文件开头的保证不成立）：${withoutIntegrity.join(" ")}`,
+  );
+  process.exit(1);
+}
+console.info(
+  `probe-install: ${String(declaredNames.size)} 条依赖的锁条目都带 integrity 或 link，npm ci 的哈希校验成立`,
+);

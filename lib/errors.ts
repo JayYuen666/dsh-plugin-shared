@@ -28,6 +28,47 @@
 
 import { fieldOf } from "./record.ts";
 
+/** message 与 name 都读不出内容时的最后回退：至少让界面拿到一个字面量标题。 */
+const FALLBACK_ERROR_NAME = "Error";
+
+/** 单次渲染允许展开的帧数上限。
+ *
+ *  为什么需要：`new AggregateError([shared, shared], …)` 叠 n 层时，同一个子树会在每条支路上
+ *  被完整渲染一遍，节点数是 2^n——一个自动聚合出来的错误树就能把 `errorText` 变成耗时与内存
+ *  炸弹，而它的调用点全在 catch 之后的界面通知与日志路径上。环检测（`seen`）挡不住这个：
+ *  菱形共享的每一层都不是环。这里只限流、不缓存渲染结果——缓存会让「某个对象在某条路径上
+ *  已被环检测截短」的结果漏给另一条本可以完整展开的路径，正确性比省几次遍历更要紧。 */
+const MAX_RENDERED_FRAMES = 4096;
+
+/** 超过帧数上限之后每一帧的文本。点名是截断，不让读者把半棵树当成完整错因。 */
+const TRUNCATED_FRAME = "<更多 cause 已省略>";
+
+/** 渲染一帧要用的三位：标题、聚合成员、cause。三者都只在这里各读一次。 */
+interface ErrorFrame {
+  readonly title: string;
+  readonly members: unknown;
+  readonly cause: unknown;
+}
+
+/** 一次 `errorText` 调用的状态：环检测集合 + 剩余可展开帧数。 */
+interface RenderState {
+  readonly seen: Set<unknown>;
+  remaining: number;
+}
+
+/** 帧标题：`message` 非空就用它，否则回退 `name`，两者都空再回退字面量。
+ *
+ *  三层而不是两层：子类把 `name` 置空、或运行时取不到 `name` 都很常见，只做
+ *  「message 空 → name」会渲染出空串（或 "undefined"），正是文件头第 3 条要避免的形态。
+ *  `name` 不是字符串时同样走字面量——那时它已经是坏数据，不该被拼进界面文本。
+ */
+function errorTitleOf(message: unknown, name: unknown): string {
+  if (typeof message === "string" && message !== "") {
+    return message;
+  }
+  return typeof name === "string" && name !== "" ? name : FALLBACK_ERROR_NAME;
+}
+
 /** 取对象**自有**的 message 属性；不是可读字符串则回 undefined。 */
 function ownMessage(value: object): string | undefined {
   const descriptor = Object.getOwnPropertyDescriptor(value, "message");
@@ -38,46 +79,82 @@ function ownMessage(value: object): string | undefined {
     : undefined;
 }
 
-/** 渲染一个值，沿 cause 链递归；环上回访改用占位文本。 */
-function render(value: unknown, path: Set<unknown>): string {
-  if (path.has(value)) {
+/** 把一个值读成 Error 帧；读不成（原始值、不带 message 的普通对象）时回 null，交给 `String()`。
+ *
+ *  **跨 realm 的 Error 也走这一支**（`instanceof` 恒为 false）：按「自有 message + 可选
+ *  cause / errors」的形状认帧，而不是直接 `String()`。第 4 条语义之所以不在这里提前 return，
+ *  是因为提前 return 会让第 1、2 条（cause 链、AggregateError 成员）在 vm / worker / iframe
+ *  抛出的错误上整条失效——那恰好是第 4 条要覆盖的场景。
+ *
+ *  识别门槛是「有可读标题或有聚合成员」：只看 cause 会让每个 `{ cause: x }` 形状的普通数据
+ *  都被当成错误帧，从而改掉「普通对象按 String() 渲染」这条既有语义。
+ */
+function frameOf(value: unknown): ErrorFrame | null {
+  if (typeof value !== "object" || value === null) {
+    return null;
+  }
+  if (value instanceof Error) {
+    // 每个属性**只读一次**：`message` / `name` / `cause` / `errors` 都可能是 getter 或
+    // Proxy trap，同一表达式里读两遍既可能返回不同值（判定与渲染脱钩），也可能第二遍抛错，
+    // 让整帧退化成 `<unrenderable value>`——外层 message 明明可读却被一并丢掉。
+    const message: unknown = value.message;
+    const name: unknown = value.name;
+    // `AggregateError` 是 ES2021 才进全局的：裸引用它会在没有该全局的环境里抛
+    // ReferenceError，而外层 catch 会把它变成 `<unrenderable value>`——整条 message 一起丢掉。
+    const members: unknown =
+      typeof globalThis.AggregateError === "function" && value instanceof AggregateError
+        ? value.errors
+        : undefined;
+    const cause: unknown = value.cause;
+    return { title: errorTitleOf(message, name), members, cause };
+  }
+  // 非本 realm 的错误：经 `fieldOf` 读——那条路径把恶意 getter / Proxy trap 的抛错折成「取不到」。
+  const owned = ownMessage(value);
+  const members: unknown = fieldOf(value, "errors");
+  const hasMembers = Array.isArray(members) && members.length > 0;
+  if ((owned === undefined || owned === "") && !hasMembers) {
+    return null;
+  }
+  return {
+    title: errorTitleOf(owned, fieldOf(value, "name")),
+    members,
+    cause: fieldOf(value, "cause"),
+  };
+}
+
+/** 渲染一个值，沿 cause 链递归；环上回访改用占位文本，超出帧数上限改用截断文本。 */
+function render(value: unknown, state: RenderState): string {
+  if (state.seen.has(value)) {
     return "<circular cause>";
   }
-  path.add(value);
+  state.seen.add(value);
   try {
-    if (!(value instanceof Error)) {
-      // 跨 realm 的 Error 走这一支：instanceof 判不出来，但它确实是带 message 的对象。
-      if (typeof value === "object" && value !== null) {
-        const owned = ownMessage(value);
-        // 空串不能算「读到了 message」：return "" 会让界面只拿到一片空白，与下方
-        // 「空 message 回退 name」同一条理由——这里改落 String()，交给原型上的 toString 处理。
-        if (owned !== undefined && owned !== "") {
-          return owned;
-        }
-      }
+    const frame = frameOf(value);
+    if (frame === null) {
+      // 原始值、以及不带 message/cause/errors 的普通对象：交给它们的 toString，
+      // 抛错由下面的 catch 收口。
       return String(value);
     }
-    const message = value.message === "" ? value.name : value.message;
-    // `AggregateError` 是 ES2021 才进全局的：裸引用它会在没有该全局的环境里抛
-    // ReferenceError，而下面的 catch 会把它变成 `<unrenderable value>`——整条 message 一起丢掉。
-    const members =
-      typeof globalThis.AggregateError === "function" &&
-      value instanceof AggregateError &&
-      value.errors.length > 0
-        ? ` [${value.errors.map((member) => render(member, path)).join("; ")}]`
+    if (state.remaining <= 0) {
+      return TRUNCATED_FRAME;
+    }
+    state.remaining -= 1;
+    const { title, members, cause } = frame;
+    const memberText =
+      Array.isArray(members) && members.length > 0
+        ? ` [${members.map((member) => render(member, state)).join("; ")}]`
         : "";
-    const causeText =
-      value.cause === undefined || value.cause === null ? "" : render(value.cause, path);
+    const causeText = cause === undefined || cause === null ? "" : render(cause, state);
     // 包装层常写成 new Error(String(cause), { cause })，把 cause 再渲染一遍只会重复内容。
-    const cause = causeText === "" || causeText === message ? "" : `: ${causeText}`;
-    return `${message}${members}${cause}`;
+    const suffix = causeText === "" || causeText === title ? "" : `: ${causeText}`;
+    return `${title}${memberText}${suffix}`;
   } catch {
     // 恶意的 toString、message/name/cause/errors getter：这份文本要进界面通知与日志，
     // 任何异常都不能从这里抛出。内层帧各自捕获自己的抛错，只把出错的那一节变成占位文本。
     return "<unrenderable value>";
   } finally {
     // 只删当前这一节：菱形共享的同一个 cause 在另一条支路上仍能被完整渲染。
-    path.delete(value);
+    state.seen.delete(value);
   }
 }
 
@@ -90,7 +167,7 @@ function render(value: unknown, path: Set<unknown>): string {
  * @returns 可直接进界面通知或日志的文本。
  */
 export function errorText(error: unknown): string {
-  return render(error, new Set<unknown>());
+  return render(error, { seen: new Set<unknown>(), remaining: MAX_RENDERED_FRAMES });
 }
 
 /**

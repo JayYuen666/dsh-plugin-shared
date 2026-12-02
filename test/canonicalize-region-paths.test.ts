@@ -142,6 +142,19 @@ describe("路径归属：完整路径段判定，包外路径必须原样保留"
     assert.deepEqual(folded(["../.."], "/repo/foo", "/repo"), ["// ../.."]);
   });
 
+  it("绝对横幅不参与父目录兜底：外来绝对路径保持原样", () => {
+    // 绝对横幅本来就与 cwd 无关，折它只会让产物字节随包根所在深度漂移；包根很浅时
+    // （/repo）任何落在父目录 / 下的无关路径都会被折成兄弟相对形态。
+    assert.deepEqual(folded(["/other/foo/lib/a.ts"], "/repo/foo", WORKSPACE), [
+      "// /other/foo/lib/a.ts",
+    ]);
+    assert.deepEqual(folded([`${PARENT_DIR}/foo/lib/a.ts`], "/repo/foo", WORKSPACE), [
+      "// /repo/plugins/foo/lib/a.ts",
+    ]);
+    // 相对横幅仍按父目录兜底：base=父目录时它先落到包根之下，折成包内相对形态。
+    assert.deepEqual(folded([FOO_LIB], PKG_DIR, PARENT_DIR), [LIB_A_MARK]);
+  });
+
   it("点段被归一：./ 前缀不影响归属判断", () => {
     assert.deepEqual(folded(["./foo/lib/a.ts"], PKG_DIR, PARENT_DIR), [LIB_A_MARK]);
     assert.deepEqual(folded(["/.."], PKG_DIR, WORKSPACE), ["// /.."]);
@@ -167,9 +180,18 @@ describe("路径形状的边界", () => {
     );
   });
 
-  it("非绝对包根或基准 ⇒ 无从解析，整串原样交回", () => {
+  it("非绝对包根或基准 ⇒ 抛 TypeError 点名是哪个参数", () => {
     const code = artifactOf([FOO_LIB]);
-    assert.equal(canonicalizeRegionPaths(code, "foo", "."), code);
+    // 相对根是调用方的编程错误：旧实现静默原样交回，返回值与「已处理且无需改写」同形，
+    // 构建照常通过而发布物里仍带环境相关字节——这条失效没有第二个观测点。
+    assert.throws(
+      () => canonicalizeRegionPaths(code, "foo", "."),
+      /pkgDir 必须是可解析的绝对路径（收到 "foo"）/u,
+    );
+    assert.throws(
+      () => canonicalizeRegionPaths(code, PKG_DIR, "plugins"),
+      /baseDir 必须是可解析的绝对路径（收到 "plugins"）/u,
+    );
   });
 
   it("横幅后必须是路径形状：带空白/引号/反引号的内容不改", () => {
@@ -240,21 +262,68 @@ describe("windows 与 unc 的根", () => {
     const raw = "D:/repo/a.ts";
     assert.deepEqual(folded([raw], "C:\\", "C:\\"), [`// ${raw}`]);
   });
+
+  it("共享根没有父目录：相对横幅不向上一级退（UNC 基准）", () => {
+    // `path.win32.dirname(\\srv\\shareA)` 就是它自己，父目录兜底在这支上恒不适用；
+    // 而 win32 的 resolve 不把 `..` 越出共享根（实测 `resolve(SHARE, "..\\shareB\\x.ts")`
+    // 得到 `\\srv\\shareA\\shareB\\x.ts`），所以这条横幅落在包内，按包内相对形态改写。
+    // 断言这半是因为「`..` 越界」在 UNC 根上是**不可表达**的：一旦有人把父目录兜底改回
+    // 无条件 `dirname`，这里会静默产出 `shareB/x.ts` 之外的另一种字节。
+    const raw = String.raw`..\shareB\x.ts`;
+    assert.deepEqual(folded([raw], String.raw`\\srv\shareA`, String.raw`\\srv\shareA`), [
+      "// shareB/x.ts",
+    ]);
+  });
 });
 
 describe("无法解析的路径：整串原样交回", () => {
-  it("无效 UNC 包根或基准 ⇒ 不做任何改写", () => {
+  it("无效 UNC 包根或基准 ⇒ 抛 TypeError（缺 share 的根不是根）", () => {
     const code = artifactOf([FOO_LIB]);
-    assert.equal(canonicalizeRegionPaths(code, String.raw`\\srv`, WORKSPACE), code);
-    assert.equal(canonicalizeRegionPaths(code, PKG_DIR, String.raw`\\srv`), code);
+    assert.throws(
+      () => canonicalizeRegionPaths(code, String.raw`\\srv`, WORKSPACE),
+      /pkgDir 必须是可解析的绝对路径/u,
+    );
+    assert.throws(
+      () => canonicalizeRegionPaths(code, PKG_DIR, String.raw`\\srv`),
+      /baseDir 必须是可解析的绝对路径/u,
+    );
   });
 
   it("无效 UNC 横幅（缺 share）⇒ 该行原样", () => {
     assert.deepEqual(folded(["//srv"], PKG_DIR, WORKSPACE), ["// //srv"]);
+    // 同一条横幅落在 Windows 基准下才是真·残缺 UNC：POSIX 会把 `//srv` 折成 `/srv`（它是合法
+    // 绝对路径），而 Windows 上它既不是盘符路径、也没有 server/share 两段，判不出根。
+    // 那种形态**不能**被当成相对路径接在基准后面——`\\srv` 会被解析成 `\\srv` 本身，
+    // 于是每一条残缺横幅都被折成同一个值。
+    assert.deepEqual(folded(["//srv"], String.raw`C:\repo\foo`, String.raw`C:\repo`), ["// //srv"]);
+    assert.deepEqual(folded(["//srv"], String.raw`\\srv\shareA\foo`, String.raw`\\srv\shareA`), [
+      "// //srv",
+    ]);
   });
 
-  it("基准是相对路径 ⇒ 不做任何改写", () => {
+  it("相对横幅指向父目录下的兄弟包：按父目录相对形态保留", () => {
+    // 目标不属于本包，却属于包根的父目录：折成 `bar/x.ts` 仍有信息量（读者看得出是同一个
+    // 工作区里的兄弟包），而原样留着 `../bar/x.ts` 会随包根所在深度变化——两个包根深度不同
+    // 时同一个目标写出两种字节。
+    assert.deepEqual(folded(["../bar/x.ts"], PKG_DIR, PKG_DIR), ["// bar/x.ts"]);
+    // 绝对横幅不走这条路：它与 cwd 无关，折它只会把外来绝对路径改写成兄弟相对形态。
+    assert.deepEqual(folded(["/repo/plugins/bar/x.ts"], PKG_DIR, PKG_DIR), [
+      "// /repo/plugins/bar/x.ts",
+    ]);
+  });
+
+  it("POSIX 基准下的 // 双斜杠是绝对路径，不是 UNC", () => {
+    // path.posix.resolve("//repo/foo/lib/a.ts") === "/repo/foo/lib/a.ts"；旧实现先判 UNC，
+    // 于是把它解析成 \\\\repo\\foo\\lib\\a.ts，与 posix 包根永远 flavor 不匹配而整批静默不折。
+    assert.deepEqual(folded(["//repo/foo/lib/a.ts"], "/repo/foo", "/repo"), [LIB_A_MARK]);
+    assert.deepEqual(folded(["///repo/foo/lib/a.ts"], "/repo/foo", "/repo"), [LIB_A_MARK]);
+  });
+
+  it("基准是相对路径 ⇒ 抛 TypeError，而不是静默交回", () => {
     const code = artifactOf([FOO_LIB]);
-    assert.equal(canonicalizeRegionPaths(code, PKG_DIR, "plugins"), code);
+    assert.throws(
+      () => canonicalizeRegionPaths(code, PKG_DIR, "plugins"),
+      /baseDir 必须是可解析的绝对路径/u,
+    );
   });
 });

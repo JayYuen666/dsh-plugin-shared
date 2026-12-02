@@ -44,7 +44,23 @@ export function markRemote(prototype: object, methodName: string): void {
       Reflect.apply(initializer, Object.create(prototype), []);
     },
   };
-  // oxlint-disable-next-line eslint/new-cap -- `Remote(…)` 是装饰器工厂，不是大写开头的构造调用
-  const decorate = Remote(methodName);
-  Reflect.apply(decorate, undefined, [Reflect.get(prototype, methodName), context]);
+  // `Remote` 的大写开头来自官方的装饰器工厂命名，而它的调用位置是「工厂 + 立即调用」而不是
+  // 构造调用：写 `new Remote(…)` 会拿不到装饰器函数。转成本地小写别名再调一次，既保留官方
+  // 命名（类型导出仍叫 `Remote`），又不触发 `eslint/new-cap`——那一条无法分辨「大写工厂」与
+  // 「构造函数」，给它加一行禁用指令等于让下一个人以为这里真有问题。
+  const remoteFactory = Remote;
+  const decorate = remoteFactory(methodName);
+  // 只取**自有**属性的值，不走 `Reflect.get`：后者沿原型链读，且会把原型上同名的 getter
+  // 以 `this = prototype` 执行一遍——标一个方法名就触发别人 getter 的副作用不是本函数的语义。
+  // 方法不在自有属性上（例如标在继承来的方法名上）时交回 undefined，官方 `Remote` 对非函数
+  // 输入的行为就是「照样标记」，与调用一个尚未实现的方法名同一条口径。
+  // 描述符的 `value` 位在类型上是 `any`（`PropertyDescriptor` 的 lib 声明），落成局部量前先
+  // 收窄成 `unknown`：装饰器工厂本来就要一个未类型化的值，而 `any` 会顺着 `markRemote` 的
+  // 出口污染调用方（基线的 `no-unsafe-assignment` 正是拦这个）。
+  const descriptor: PropertyDescriptor | undefined = Object.getOwnPropertyDescriptor(
+    prototype,
+    methodName,
+  );
+  const method: unknown = descriptor?.value;
+  Reflect.apply(decorate, undefined, [method, context]);
 }

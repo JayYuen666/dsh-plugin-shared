@@ -34,7 +34,13 @@ import path from "node:path";
  * 原生解析结果，键随之漂移。
  */
 export interface ProjectKeyOptions {
-  realpath?: (target: string) => string;
+  /**
+   * 注入的 realpath。返回类型刻意留 `undefined`：本函数有一条「非字符串就只保留 resolve 结果」
+   * 的运行期守卫（见文件头最后一段）。声明成 `string` 会让那条守卫在类型层恒真，
+   * 后来的人据此把它当死代码删掉，正好删掉文件头点名要保留的防线；Node 的部分分支也
+   * 确实以 `return;` 收手。
+   */
+  realpath?: (target: string) => string | undefined;
   sep?: string;
 }
 
@@ -44,12 +50,16 @@ const WINDOWS_SEPARATORS = /[/\\]+/gu;
 const POSIX_SEPARATOR_RUNS = /\/{2,}/gu;
 
 /**
- * 按平台分隔符选出要合并的字形。
- * @param sep - 平台分隔符（默认 `path.sep`）
+ * 按平台选出要合并的字形。
+ *
+ * 入参是**判定结果**而不是分隔符本身：`sep === "\\"` 这条比较全文件只写一遍（在
+ * `deriveProjectKey` 里取 `isWindows`），三处用法才不会各自演化出「字形按 Windows、
+ * 解析按 POSIX」这种静默错配。
+ * @param isWindows - 是否走 Windows 语义
  * @returns 用于 replaceAll 的全局正则
  */
-function separatorRuns(sep: string): RegExp {
-  return sep === "\\" ? WINDOWS_SEPARATORS : POSIX_SEPARATOR_RUNS;
+function separatorRuns(isWindows: boolean): RegExp {
+  return isWindows ? WINDOWS_SEPARATORS : POSIX_SEPARATOR_RUNS;
 }
 
 /** Windows 的盘符根（`C:\`）→ `default`。裸 `C:` 是盘符相对，`resolve` 不会把它留到这里。 */
@@ -60,8 +70,13 @@ const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:\\$/u;
  *  开头（`\\.\C:\` 已在归一那一步折成盘符路径），共享名不得含 `:`（流不是目录）。 */
 const WINDOWS_UNC_ROOT = /^\\\\[^\\?.][^\\?]*\\[^\\/:?]+\\$/u;
 
-/** 卷 GUID 根（`\\?\Volume{...}\`）。卷路径不能无损映射成盘符，保留自己的命名空间。 */
-const WINDOWS_VOLUME_ROOT = /^\\\\\?\\Volume\{[^}]+\}\\$/iu;
+/** 卷 GUID 根（`\\?\Volume{...}\` 与设备命名空间写法 `\\.\Volume{...}\`）。
+ *  卷路径不能无损映射成盘符，保留自己的命名空间。两个前缀都要认：`\\.\C:` 会在
+ *  `windowsRootCandidate` 里被折成盘符形，而 `\\.\Volume{...}` 折不动、原样留到这里——
+ *  只认扩展形的话它会落进 default 分支被当成普通目录，造出一个 `Volume{...}` 尾段的假键，
+ *  与扩展形落 default 的处理不对称。
+ */
+const WINDOWS_VOLUME_ROOT = /^\\\\[?.]\\Volume\{[^}]+\}\\$/iu;
 
 /** `\\?\UNC\` / `\\.\UNC\` 前缀；`UNC` 标记按 Windows 规则不区分大小写。 */
 const WINDOWS_EXTENDED_UNC = /^\\\\\?\\UNC\\/iu;
@@ -142,11 +157,13 @@ export function deriveProjectKey(cwd: unknown, opts?: ProjectKeyOptions): string
   const sep = opts?.sep ?? path.sep;
   // 解析与字形必须同源：只把字形换成 POSIX 却留平台的 resolve，非 POSIX runner 上拿到的
   // 仍是拼过 cwd 的串，字面量键随之漂移。默认值两侧都等于各自平台的原生模块，键不变。
-  const impl = sep === "\\" ? path.win32 : path.posix;
+  const isWindows = sep === "\\";
+  const impl = isWindows ? path.win32 : path.posix;
   let resolved = impl.resolve(trimmed);
   try {
     const canonical = realpath(resolved);
-    // realpath 的返回类型在接口上是 string；运行期仍要挡住 undefined（见文件头）。
+    // realpath 的返回类型是 `string | undefined`：接口那一侧如实写着可能没有结果，
+    // 这条守卫因此是有类型依据的判断，不是恒真的死代码（见接口上的 JSDoc）。
     if (typeof canonical === "string") {
       // 这里刻意只接收 realpath 的结果，不再折叠命名空间：非根扩展路径的哈希输入
       // 必须保持实际解析出来的拼写，键格式变更不在本函数里顺带完成。
@@ -158,9 +175,11 @@ export function deriveProjectKey(cwd: unknown, opts?: ProjectKeyOptions): string
   // POSIX 的 `/` 去尾斜杠后变成空串；Windows 的盘符根、UNC 共享根与卷 GUID 根由
   // isWindowsRoot 判。根判定读的是 windowsRootCandidate 的折叠形，norm 仍读原拼写：
   // 修根不等于改写非根路径的哈希输入，这两件事在代码里必须分开。
-  const norm = resolved.replaceAll(separatorRuns(sep), "/").replace(TRAILING_SLASHES, "");
-  const atRoot = sep === "\\" ? isWindowsRoot(windowsRootCandidate(resolved)) : norm === "";
-  if (atRoot) {
+  const norm = resolved.replaceAll(separatorRuns(isWindows), "/").replace(TRAILING_SLASHES, "");
+  // 空 norm 无条件算根：POSIX 那边它本来就是「落在 `/`」，Windows 上注入 win32 语义解一个
+  // 裸 `\` 也会走到这里（resolve 后只剩分隔符）。此前它不落 atRoot，于是继续往下取尾段，
+  // 得到空串尾段与 `-e3b0c442` 这种键——与下方「尾段必非空」的注释相悖。
+  if (norm === "" || (isWindows && isWindowsRoot(windowsRootCandidate(resolved)))) {
     return "default";
   }
   // norm 已把分隔符合并成单一 `/` 且非空、非根 → 尾段必非空（无需"空尾段"回退分支）。

@@ -1,14 +1,12 @@
 {
+  "//": "声明产物：rewriteRelativeImportExtensions 与 types 都继承根 tsconfig.json（基线里那两条已是对外契约），这里只写「与检查程序面不同的部分」。include 只收 lib/**/*.ts，test/ 本就不在程序面内——原先把 exclude 写上只挡 .ts、挡不住 .tsx/.mts，反而给出「已排除测试」的错觉。",
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
     "declaration": true,
     "emitDeclarationOnly": true,
     "declarationDir": "dist/types",
-    "rootDir": "lib",
-    "rewriteRelativeImportExtensions": true,
-    "types": ["node"]
+    "rootDir": "lib"
   },
-  "include": ["lib/**/*.ts"],
-  "exclude": ["test/**/*.ts"]
+  "include": ["lib/**/*.ts"]
 }

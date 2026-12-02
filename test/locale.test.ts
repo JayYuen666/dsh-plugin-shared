@@ -125,6 +125,26 @@ describe("resolveLocalePreference", () => {
     assert.equal(resolveLocalePreference(own), "en", "自有键照常生效");
   });
 
+  it("Proxy 陷阱抛错时退默认，不把异常漏出函数", () => {
+    // hasOwn 会触发 getOwnPropertyDescriptor trap、下标会触发 get trap；两者都可能抛。
+    // 本函数的契约是「判不出来就退默认语言」，文案语言不该成为报错来源。
+    const hostile = new Proxy(
+      {},
+      {
+        getOwnPropertyDescriptor: () => {
+          throw new Error("descriptor trap");
+        },
+        get: () => {
+          throw new Error("get trap");
+        },
+      },
+    );
+    assert.equal(resolveLocalePreference(hostile), DEFAULT_LOCALE);
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    assert.equal(resolveLocalePreference(proxy), DEFAULT_LOCALE);
+  });
+
   // 断言对象是**官方导出的常量本身**，不是本包抄下来的字面量。写成后者时，用例名说的是
   // "与官方一致"，实际断言的却是本包自己——官方改名它照样通过，等于把要守的耦合排除在检查之外。
   it("命名空间与字段名与 dsh-client-locale 的常量一致", () => {

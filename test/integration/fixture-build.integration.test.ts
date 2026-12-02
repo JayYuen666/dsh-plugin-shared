@@ -112,8 +112,21 @@ describe("真 rolldown 的 fixture 构建链", () => {
       });
       assert.ok(client.startsWith(HEADER));
       assert.ok(client.includes("react"), "react 未外置");
-      // client.js 只留 require 门面：local 入口的实现不该被复制进来。
-      assert.equal(client.includes('createElement("div")'), false, "入口实现被内联进 client.js");
+      // 「外置」要判的是 **react 的实现没被内联**，而不是「入口代码不在产物里」：
+      // client.js 就是入口自己的 bundle（buildClientBundle 把 client-entry.ts 打进来），
+      // 所以 `createElement("div")` 本来就在产物里，只是被改写成 `(0,require("react").createElement)(`div`)`。
+      // 旧断言用文本子串判「入口实现被内联」，语义不成立：它依赖的是引号形态（单双引号一换就恒真），
+      // 而且反过来说——真把 react 内联进来时那句子串照样在，照样判绿。
+      // 现在改判两件真实可证的事：① react 只以 require 说明符出现；② 产物里没有任何 react 实现痕迹。
+      assert.ok(
+        /require\(["']react["']\)/u.test(client),
+        "react 必须保持裸说明符的 require 调用，而不是被解析成本地模块",
+      );
+      assert.equal(
+        /function\s+createElement\b/u.test(client),
+        false,
+        "react 的实现被内联进了 client.js（应当只留 require 门面）",
+      );
     } finally {
       await rm(root, { recursive: true, force: true });
     }

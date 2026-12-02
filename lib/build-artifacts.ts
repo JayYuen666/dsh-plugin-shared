@@ -12,7 +12,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import path from "node:path";
-import type { CommentsOptions, InputOptions } from "rolldown";
+import type { CommentsOptions, InputOptions, MinifyOptions } from "rolldown";
 // 对象守卫的真源在 ./record.ts（本文件此前的副本仅 `&&` 操作数换序，record.ts 头注已
 // 认定语义同余）。这里保留转发导出——build-host.ts 与本文件自己的 asRecord 都用它——
 // 本地绑定换名（isRecordOf）以满足「导出用 export-from 形态」的 lint 契约。
@@ -116,16 +116,6 @@ export interface OutputItem {
   readonly moduleIds?: readonly string[] | undefined;
 }
 
-/**
- * 只认「空白 + 注释 + 指令序言字符串」的正文形态。
- *
- * 逐段剥而不是「先遮蔽再判」：遮蔽器不识别正则字面量，`const re = /"/;` 里的引号会被
- * 当成字符串起点，把它后面的正文一起遮掉——一份合法产物会被误判为空。这里反过来只
- * 列举文件头允许出现的空形态，遇到任何别的 token 就返回 false（保持放行面）。
- *
- * 指令序言可以没有分号（ASI），所以字符串段的 `;` 是可选的；注释按 JS 的两种行形态
- * 处理，块注释到第一个闭合标记为止。
- */
 /** JS 的四类行终止符：LF / CR / LS（U+2028）/ PS（U+2029）。 */
 function isLineTerminator(ch: string): boolean {
   return ch === "\n" || ch === "\r" || ch === "\u2028" || ch === "\u2029";
@@ -150,9 +140,9 @@ function lineCommentEndAt(code: string, from: number): number {
  * 从字符串/模板字面量开头读到闭合引号之后。
  *
  * 不把 `${` 的模板算作空形态：插值里可能有副作用，那已经是可执行代码。未闭合、
- * 跨行或带插值的模板一律返回 undefined，由调用方按「有正文」放行。
+ * 跨行或带插值的模板一律返回 -1，由调用方按「有正文」放行。
  * @param code - 以引号开头的正文
- * @returns 闭合引号之后的下标；不是字符串或不是可判定的空形态时为 undefined
+ * @returns 闭合引号之后的下标；不是字符串或不是可判定的空形态时为 -1
  */
 function stringEndAt(code: string): number {
   const quote = code.charAt(0);
@@ -181,9 +171,15 @@ function stringEndAt(code: string): number {
  * 这份正文是否只剩注释、指令序言或空语句。
  *
  * 只从文件头依次剥「空白 / 注释 / 字符串指令 / 分号」；遇到任何别的字符就判为有正文。
- * 不用遮蔽器：它不识别正则字面量，`/"/` 里的引号会被当成字符串起点，把后面的真实
- * 代码一并遮掉——一份合法产物会被误判为空。这里只认文件头允许的空形态，正则字面量
- * 以 `/` 开头，第一眼就不在空形态里，不会触发误判。
+ * 逐段剥而不是「先遮蔽再判」：遮蔽器不识别正则字面量，`const re = /"/;` 里的引号会被当成
+ * 字符串起点，把它后面的正文一起遮掉——一份合法产物会被误判为空。这里反过来只列举文件头
+ * 允许出现的空形态，正则字面量以 `/` 开头，第一眼就不在空形态里，不会触发误判；读不懂的
+ * 字符串/模板形态按「有正文」放行（误放行只是少一道保险，误判空会把合法产物判成构建失败）。
+ *
+ * 指令序言可以没有分号（ASI），所以字符串段的 `;` 是可选的；注释按 JS 的两种行形态处理。
+ * 块注释的闭合标记从注释开头**之后**开始找（偏移 2），与 `maskNonCode` 的 `blockCommentEnd`
+ * 同一口径：正文以 `/*` 紧跟一个 `/` 开头时，从 0 起找会在第 1 个字符上就命中闭合标记，
+ * 留下一段永远不为空的残段，纯注释的正文于是被当成有正文放行。
  * @param code - 产物正文
  * @returns 没有任何可执行语句时为真
  */
@@ -197,9 +193,10 @@ function isBlankModuleBody(code: string): boolean {
       break;
     }
     if (rest.startsWith("//")) {
-      rest = rest.slice(lineCommentEndAt(rest, 0));
+      // 传契约里的起点（`//` 之后）：传 0 今天能跑，只因为 `/` 本身不是行终止符。
+      rest = rest.slice(lineCommentEndAt(rest, 2));
     } else if (rest.startsWith("/*")) {
-      const close = rest.indexOf("*/");
+      const close = rest.indexOf("*/", 2);
       rest = close === -1 ? "" : rest.slice(close + 2);
     } else if (rest.startsWith(";")) {
       rest = rest.slice(1);
@@ -234,6 +231,22 @@ function isEntryChunk(
 }
 
 /**
+ * 输出项在错误信息里的名字。
+ *
+ * 清单里可能有洞元素或 `undefined`（`isEntryChunk` 已把「洞元素」当作需要考虑的运行时形态）：
+ * 直接读 `item.type` 会抛 `Cannot read properties of undefined`，把本该给出的「产出了 N 项输出」
+ * 诊断换成一条 TypeError，排障时反而看不到输出清单。读不出来就报它的运行时形态。
+ * @param item - 输出项（可能是洞元素）
+ * @returns 供错误信息使用的名字
+ */
+function describeOutputItem(item: OutputItem | undefined): string {
+  if (item === undefined) {
+    return "<洞元素>";
+  }
+  return `${item.type}:${item.fileName}`;
+}
+
+/**
  * 单文件产物只允许一个 entry chunk：多余 chunk / asset 不写入磁盘，产物要到运行时才因缺模块而报错。
  * 这是「静默不渲染」同一类难查故障，所以在构建期就失败。
  *
@@ -250,7 +263,7 @@ export function singleEntryChunk(
   source: string,
 ): OutputItem & { code: string } {
   if (output.length !== 1) {
-    const names = output.map((item) => `${item.type}:${item.fileName}`).join(", ");
+    const names = output.map((item) => describeOutputItem(item)).join(", ");
     throw new Error(
       `rolldown 为 ${source} 产出了 ${output.length} 项输出（期望恰好一个 entry chunk）：${names}`,
     );
@@ -549,7 +562,21 @@ export interface RolldownBundle extends CloseableBundle {
  */
 export type RolldownFactory = (options: InputOptions) => Promise<RolldownBundle>;
 /**
+ * rolldown 自己的 mangle 对象档（把 `boolean` 那一档排掉）。
+ *
+ * `MangleOptions` 没有从 `rolldown` 的公开入口导出，只能从 `MinifyOptions["mangle"]` 反推；
+ * 这也是本文件不再自造一份形状的原因——自造的副本永远不会被 tsc 与 rolldown 的真实类型对齐，
+ * 底层收窄或改名时它一声不响（`keepNames` 就是例子：这里曾把它写成对象形态，实测 rolldown
+ * 确实接受 `{ function, class }`，但「能通过类型检查」和「底层真的认」是两件事，派生之后
+ * 前者自动跟着后者走）。
+ */
+type RolldownMangleOptions = Exclude<NonNullable<MinifyOptions["mangle"]>, boolean>;
+
+/**
  * 标识符压缩的细档：只暴露 rolldown `mangle` 对象里与线协议有关的两项。
+ *
+ * 形状从 rolldown 的 {@link RolldownMangleOptions} 里 `Pick` 出来而不是手写：手写的副本
+ * 在底层改名时不会红，只会静默失效（本文件多处强调的失效模式）。
  *
  * `reserved` 是**保住 Typert wire 名**的唯一粒度：本工作区的设置卡走"服务方法"通道，
  * 没有 strict 生成定义时网关按 `Function.prototype.toString` 读形参名当参数键，而前端
@@ -557,12 +584,7 @@ export type RolldownFactory = (options: InputOptions) => Promise<RolldownBundle>
  * 其余标识符照压。实测（scrapling 的宿主产物）列出 `["request","_request"]` 之后，
  * 体积与完全不保留时只差 253 B：250,106 → 206,441 B（raw）、70,593 → 63,028 B（gzip）。
  */
-export interface MangleTuning {
-  /** 不许被改名、且已经叫这些名字的绑定保持原名（等价 terser 的 `mangle.reserved`）。 */
-  readonly reserved?: string[];
-  /** 保留函数 / 类的 `name` 属性。 */
-  readonly keepNames?: boolean | { readonly function: boolean; readonly class: boolean };
-}
+export type MangleTuning = Readonly<Pick<RolldownMangleOptions, "reserved" | "keepNames">>;
 
 /** 压缩档位里的 `mangle`：布尔，或带保留名单的 {@link MangleTuning}。 */
 export type MangleOption = boolean | MangleTuning;
@@ -604,21 +626,27 @@ export type MinifyOption = boolean | MinifyTuning;
 export const DEFAULT_MINIFY: MinifyTuning = { compress: true, mangle: false };
 
 /**
- * 这一档是否在做压缩。
+ * 这一档会不会把产物送进 rolldown 的 minify 通道（也就是「`minify` 键下不下发」）。
  *
- * 只决定注释要不要降到 legal-only；`{compress:false}` 是「保留标识符但也不折叠」，
- * 那本来就不算压缩，注释照旧全留。对象缺 `compress` 时按 rolldown 的缺省（压缩）。
+ * 唯一的消费者是注释档位：本函数为 true 时下发 legal-only，为 false 时省略 `comments` 键。
+ * 判据必须是**键在不在**，而不是 `compress` 取什么值——实测（rolldown 1.3.4，esm 输出，同一份
+ * 带普通块注释、法律注释（`legal` 那一档）与 `@__PURE__` 标注的源码）：只要 generate 收到 `minify` 键，
+ * 注释就已经降到 legal-only 了，`{compress:false}`、`{compress:true,mangle:false}`、`{}` 空对象
+ * 三种形态的产物**逐字节相同**；只有**省略** `minify` 键（即声明 `minify:false`）才保留 jsdoc 与
+ * `@__PURE__`。所以「`compress:false` 就等于不压缩、注释不必降档」是错读：那条路上 `comments`
+ * 下不下发都一样，而读这段代码的人会以为存在一条「保留全部注释」的分支。
+ *
+ * 另外两个不落在本函数里的旋钮，读它的人容易想当然：
+ * - `mangle` 缺省是 `true`，所以 `{compress:false}` 的产物仍是 `function(e){return e+1}`；
+ *   只有 `{mangle:false}` 或 `{compress:true,mangle:false}` 才保留标识符（{@link DEFAULT_MINIFY}
+ *   属于后者，这也是它必须显式写 `mangle:false` 的原因）。
+ * - `compress` 本身接受对象形态（rolldown 的 `CompressOptions`），本包的 {@link MinifyTuning}
+ *   只声明布尔，是为了不把 rolldown 的旋钮面复制一份到自己的公开类型上。
  * @param minify - 调用方的声明
- * @returns 是否压缩
+ * @returns 是否下发 `minify` 键
  */
 export function isCompressingMinify(minify: MinifyOption): boolean {
-  if (minify === true) {
-    return true;
-  }
-  if (minify === false) {
-    return false;
-  }
-  return minify.compress !== false;
+  return minify !== false;
 }
 
 /**

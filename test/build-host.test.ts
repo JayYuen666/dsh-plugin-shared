@@ -89,8 +89,8 @@ describe("shared buildHost()", () => {
   it("产物：@deepseek-ai/dsh-output-retention 保持裸说明符（未内联）", async () => {
     const out = await chunkText();
     // 说明符匹配必须容得下 minify：压缩产物里是 from"..."（from 后无空格），写死
-    // `from "..."` 会在开启压缩那天误报。同一个文件下面那条判断本来就用 /from\s+/u，
-    // 这里按同一规则写成 \s*（星号：压缩后一个空格都不剩）。
+    // `from "..."` 会在开启压缩那天误报；而写成 \s+（至少一个空白）在压缩产物上恒不成立。
+    // 本文件所有 from 判据统一用 \s*。
     assert.ok(
       /from\s*["']@deepseek-ai\/dsh-output-retention["']/u.test(out),
       "官方截断件必须以裸说明符留在 dist 里（做法 A：值导入的官方件一律外部化）",
@@ -109,7 +109,9 @@ describe("shared buildHost()", () => {
   it("产物：不残留 ./x.ts 形态的相对说明符", async () => {
     const out = await chunkText();
     assert.ok(
-      !/from\s+["'][^"']*\.ts["']/u.test(out),
+      // `\s*` 而不是 `\s+`：minify 产物里是 from"..."（from 后没有空格），写 `\s+` 在缺省压缩档
+      // 上恒不成立，这条断言就退化成永远通过的装饰。本文件所有 from 判据统一用 `\s*`。
+      !/from\s*["'][^"']*\.ts["']/u.test(out),
       "残留 .ts说明符会让 Node 载入 dist 时抛 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING",
     );
   });
@@ -144,6 +146,8 @@ describe("shared buildHost()", () => {
     const expected = [
       ...facets,
       "canonicalize-region-paths",
+      // 包名的单一真源：两个入口取值用，不是运行期切面。
+      "package-name",
       "build-artifacts",
       "build-host",
       "build-client",

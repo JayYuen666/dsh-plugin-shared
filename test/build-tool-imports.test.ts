@@ -16,7 +16,7 @@ import {
   type ToolImportRoute,
 } from "../lib/build-tool-imports.ts";
 
-type TransformHook = (code: string, id: string) => { code: string } | null;
+type TransformHook = (code: string, id: string) => { code: string; map?: null } | null;
 
 const SAMPLE_ID = "/tmp/sample.ts";
 
@@ -72,6 +72,24 @@ function defaultGuard(): TransformHook {
   return guardWithMap({ fillPlaceholders: "placeholder" });
 }
 
+/**
+ * 包一层计数：确认三条 AST 取值路径真的各走各的，而不是永远回落到注入的解析器。
+ * 直接调用钩子时 `this` 是 undefined，`meta` 也可以不给。
+ */
+function countingGuard(): { transform: TransformHook; calls: { parse: number } } {
+  const calls = { parse: 0 };
+  const [guard] = toolImportTransform({
+    transformImports: recordingFactory().factory,
+    parseAst: (...args) => {
+      calls.parse += 1;
+      return parseAst(...args);
+    },
+    toolMap: { fillPlaceholders: "placeholder" },
+  });
+  const transform = transformHookOf(guard);
+  return { transform, calls };
+}
+
 describe("toolImportTransform()", () => {
   it("把 tool-map 按导出名排序后交给官方插件，目标落在 internal/tool/<module>", () => {
     const { factory, calls } = recordingFactory();
@@ -80,9 +98,12 @@ describe("toolImportTransform()", () => {
       parseAst,
       toolMap: { zeta: "value", alpha: "record" },
     });
+
     expect(guard).toBeDefined();
     expect(transform).toMatchObject({ name: "test-transform-imports" });
+
     const route = calls[0]?.[SHARED_TOOL_SPECIFIER];
+
     expect(route).toBeDefined();
     expect(route?.skipDefaultConversion).toBe(true);
     expect(route?.preventFullImport).toBe(true);
@@ -95,8 +116,11 @@ describe("toolImportTransform()", () => {
   it("缺省读包内 dist/tool-map.json，isRecord 落到 record", () => {
     const { factory, calls } = recordingFactory();
     const plugins = toolImportTransform({ transformImports: factory, parseAst });
+
     expect(plugins).toHaveLength(2);
+
     const route = calls[0]?.[SHARED_TOOL_SPECIFIER];
+
     expect(route?.transform).toContainEqual(["isRecord", `${SHARED_INTERNAL_TOOL_PREFIX}/record`]);
     expect(route?.transform.length).toBeGreaterThan(40);
   });
@@ -106,6 +130,7 @@ describe("toolImportTransform()", () => {
     const toolMap: Record<string, string> = { fillPlaceholders: "placeholder" };
     void toolImportTransform({ transformImports: factory, parseAst, toolMap });
     toolMap["fillPlaceholders"] = "record";
+
     expect(calls[0]?.[SHARED_TOOL_SPECIFIER]?.transform).toStrictEqual([
       ["fillPlaceholders", `${SHARED_INTERNAL_TOOL_PREFIX}/placeholder`],
     ]);
@@ -118,6 +143,7 @@ describe("toolImportTransform()", () => {
       string
     >;
     const [guard] = toolImportTransform({ transformImports: factory, parseAst, toolMap });
+
     expect(calls[0]?.[SHARED_TOOL_SPECIFIER]?.transform).toContainEqual([
       "__proto__",
       `${SHARED_INTERNAL_TOOL_PREFIX}/record`,
@@ -135,6 +161,7 @@ describe("toolImportTransform()", () => {
     const toolMap = new Map([["fillPlaceholders", "placeholder"]]);
     void toolImportTransform({ transformImports: factory, parseAst, toolMap });
     toolMap.set("fillPlaceholders", "record");
+
     expect(calls[0]?.[SHARED_TOOL_SPECIFIER]?.transform).toStrictEqual([
       ["fillPlaceholders", `${SHARED_INTERNAL_TOOL_PREFIX}/placeholder`],
     ]);
@@ -149,6 +176,7 @@ describe("toolImportTransform()", () => {
     ["正则元字符导出名", { foo$: "record" }, /无法路由/u],
   ])("注入映射出现%s时拒绝", (_label, toolMap, pattern) => {
     const { factory } = recordingFactory();
+
     expect(() =>
       toolImportTransform({
         transformImports: factory,
@@ -160,6 +188,7 @@ describe("toolImportTransform()", () => {
 
   it("直接构造 guard 时接受记录形态并做同一套校验", () => {
     const guard = toolImportGuard({ parseAst, toolMap: { fillPlaceholders: "placeholder" } });
+
     expect(
       transformHookOf(guard)(
         `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`,
@@ -177,6 +206,7 @@ describe("toolImportGuard() 的导入收窄", () => {
       `import { type MessagesCatalog, fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nconsole.log(fillPlaceholders);`,
       SAMPLE_ID,
     );
+
     expect(result?.code).toBe(
       `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nconsole.log(fillPlaceholders);`,
     );
@@ -187,6 +217,7 @@ describe("toolImportGuard() 的导入收窄", () => {
       `import type { MessagesCatalog } from "${SHARED_TOOL_SPECIFIER}";\nconsole.log(1);`,
       SAMPLE_ID,
     );
+
     expect(result?.code).toBe(";\nconsole.log(1);");
   });
 
@@ -195,7 +226,20 @@ describe("toolImportGuard() 的导入收窄", () => {
       `run()\nimport type { MessagesCatalog } from "${SHARED_TOOL_SPECIFIER}"\n[1].forEach(log)\n`,
       SAMPLE_ID,
     );
+
     expect(result?.code).toBe("run()\n;\n[1].forEach(log)\n");
+  });
+
+  // 显式 map: null 是「本插件不提供映射」的表态；省略这一位读起来像还没想。
+  it("改写结果显式声明不提供 sourcemap 映射", () => {
+    const result = defaultGuard()(
+      `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`,
+      SAMPLE_ID,
+    );
+
+    expect(result).not.toBeNull();
+    expect(Object.hasOwn(result ?? {}, "map"), "map 必须是显式键").toBe(true);
+    expect(result?.map).toBeNull();
   });
 
   it("一次替换多条 /tool 导入，倒序执行不移动前面的偏移", () => {
@@ -203,6 +247,7 @@ describe("toolImportGuard() 的导入收窄", () => {
       `import { type MessagesCatalog } from "${SHARED_TOOL_SPECIFIER}";\nimport { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nimport { isRecord } from "${SHARED_TOOL_SPECIFIER}";`,
       SAMPLE_ID,
     );
+
     expect(result?.code).toBe(
       `;\nimport { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nimport { isRecord } from "${SHARED_TOOL_SPECIFIER}";`,
     );
@@ -210,6 +255,7 @@ describe("toolImportGuard() 的导入收窄", () => {
 
   it("非 TS、无 /tool 导入与无实际替换的源码直接放行", () => {
     const transform = defaultGuard();
+
     expect(transform(`const value = 1;`, "/tmp/sample.js")).toBeNull();
     expect(transform(`const value = 1;`, SAMPLE_ID)).toBeNull();
     expect(transform(`const marker = "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID)).toBeNull();
@@ -224,6 +270,7 @@ describe("toolImportGuard() 的导入收窄", () => {
 
   it("只含类型说明符时返回空语句，并保留别名与字面量导入名", () => {
     const transform = defaultGuard();
+
     expect(
       transform(`import { type MessagesCatalog } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID)
         ?.code,
@@ -241,6 +288,7 @@ describe("toolImportGuard() 的导入收窄", () => {
   it("转义说明符按 AST 的值处理，重建后写回字面说明符", () => {
     const escaped = `"@jayyuen66/dsh-plugin-shared/t\\u006fol"`;
     const transform = defaultGuard();
+
     expect(transform(`import { fillPlaceholders } from ${escaped};`, SAMPLE_ID)?.code).toBe(
       `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`,
     );
@@ -255,6 +303,7 @@ describe("toolImportGuard() 的导入收窄", () => {
       `const view = <div a={1} />;\nimport { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\n`,
       "/tmp/sample.tsx",
     );
+
     expect(result?.code).toBe(
       `const view = <div a={1} />;\nimport { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\n`,
     );
@@ -262,6 +311,7 @@ describe("toolImportGuard() 的导入收窄", () => {
 
   it("mts/cts 取值时点名官方插件的过滤面，类型导入仍可剥离", () => {
     const transform = defaultGuard();
+
     expect(() =>
       transform(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, "/tmp/a.mts"),
     ).toThrow(/只认 \[jt\]sx/u);
@@ -270,11 +320,88 @@ describe("toolImportGuard() 的导入收窄", () => {
         ?.code,
     ).toBe(";");
   });
+
+  // 官方插件的 id 过滤面是 `\.[jt]sx?(?:$|\?)`：`.js`/`.jsx` 它能认，`.mjs`/`.cjs` 它不认。
+  // 只判 ts/tsx 时 `.js`/`.jsx` 会被静默跳过（守卫失效），`.mjs`/`.cjs` 也不会点名失败。
+  it("js/jsx 与 ts/tsx 同等对待：正常改写", () => {
+    const transform = defaultGuard();
+    for (const id of ["/tmp/a.js", "/tmp/a.jsx", "/tmp/a.ts", "/tmp/a.tsx", "/tmp/a.ts?raw"]) {
+      expect(
+        transform(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, id),
+      ).not.toBeNull();
+    }
+  });
+
+  it("mjs/cjs 取值时同样点名失败，不静默跳过", () => {
+    const transform = defaultGuard();
+    for (const id of ["/tmp/a.mjs", "/tmp/a.cjs"]) {
+      expect(() =>
+        transform(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, id),
+      ).toThrow(/只认 \[jt\]sx/u);
+    }
+    // 这两个扩展名按 JS 语法解析，`import type` 在 JS 里本来就是语法错误，
+    // 所以「类型导入仍可剥离」这条豁免只对 .mts/.cts 成立。
+  });
+
+  // 认不出的扩展名（样式、模板、二进制 loader 等）必须整段放行：它们由别的插件处理，
+  // 本守卫连解析都不该尝试——用 TS 语法去读一份 .css 只会抛出一个与 /tool 无关的假错。
+  it("认不出的扩展名整段放行，不解析也不报错", () => {
+    const transform = defaultGuard();
+    for (const id of ["/tmp/a.css", "/tmp/a.vue", "/tmp/a.json", "/tmp/a.d.ts"]) {
+      expect(
+        transform(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, id),
+      ).toBeNull();
+    }
+  });
+
+  it("ast 三路取值：meta.ast → this.parse → 注入的解析器，各走各的", () => {
+    const fromMeta = countingGuard();
+    const marker = parseAst(`const value = 1;`, { lang: "ts" }, SAMPLE_ID);
+    (fromMeta.transform as unknown as (code: string, id: string, meta: unknown) => unknown)(
+      `const value = 1;`,
+      SAMPLE_ID,
+      { ast: marker },
+    );
+
+    expect(fromMeta.calls.parse, "给了 meta.ast 就不该再解析").toBe(0);
+
+    const fromHost = countingGuard();
+    let hostParses = 0;
+    const hostAst = parseAst(`const value = 1;`, { lang: "ts" }, SAMPLE_ID);
+    (fromHost.transform as unknown as (this: unknown, code: string, id: string) => unknown).call(
+      {
+        parse: () => {
+          hostParses += 1;
+          return hostAst;
+        },
+      },
+      `const value = 1;`,
+      SAMPLE_ID,
+    );
+
+    expect(hostParses, "没有 meta.ast 时应问钩子上下文").toBe(1);
+    expect(fromHost.calls.parse, "上下文给过 AST 就不该再注入解析器解析").toBe(0);
+
+    const fallback = countingGuard();
+    fallback.transform(`const value = 1;`, SAMPLE_ID);
+
+    expect(fallback.calls.parse, "两者都没有时才回落到注入的解析器").toBe(1);
+  });
+
+  it("声明文件整片跳过：里面没有运行期值，改坏比漏检更糟", () => {
+    const transform = defaultGuard();
+    for (const id of ["/tmp/a.d.ts", "/tmp/a.d.mts", "/tmp/a.d.cts"]) {
+      expect(
+        transform(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, id),
+      ).toBeNull();
+    }
+  });
 });
 
 describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
   it("未知导出、default、namespace 与 side-effect 都点名失败", () => {
     const transform = defaultGuard();
+
     expect(() =>
       transform(`import { missing } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID),
     ).toThrow(/dist\/tool-map\.json 没有它/u);
@@ -363,6 +490,7 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
     for (const ast of noThrow) {
       expect(guardWithFakeAst(ast)(`const value = 1;`, SAMPLE_ID)).toBeNull();
     }
+
     expect(() =>
       guardWithFakeAst({
         body: [],
@@ -376,13 +504,41 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
         },
       })(`const value = 1;`, SAMPLE_ID),
     ).toThrow(/动态 import/u);
+
     const cyclic: Record<string, unknown> = { body: [] };
     cyclic["self"] = cyclic;
+
     expect(guardWithFakeAst(cyclic)(`const value = 1;`, SAMPLE_ID)).toBeNull();
+  });
+
+  // 三条拒绝路径各自还有「长得像、但不是」的相邻形态：它们必须放行，否则守卫会把
+  // 与 /tool 无关的普通代码判红（`import A = B.C` 是别名，`arguments` 非数组是畸形 AST）。
+  it("与 /tool 无关的相邻形态不被误判", () => {
+    // `import A = B.C`：moduleReference 是普通实体名，不是 TSExternalModuleReference。
+    expect(
+      guardWithFakeAst({
+        body: [
+          { type: "TSImportEqualsDeclaration", moduleReference: { type: "Identifier", name: "B" } },
+        ],
+      })(`const value = 1;`, SAMPLE_ID),
+    ).toBeNull();
+    // `arguments` 不是数组：畸形 AST 只能当作「算不出说明符」，不能因此抛错。
+    expect(
+      guardWithFakeAst({
+        body: [
+          {
+            type: "CallExpression",
+            callee: { type: "Identifier", name: "require" },
+            arguments: "oops",
+          },
+        ],
+      })(`const value = 1;`, SAMPLE_ID),
+    ).toBeNull();
   });
 
   it("静态可判的动态 import(/tool) 点名拒绝，其余动态导入放行", () => {
     const transform = defaultGuard();
+
     expect(() =>
       transform(`const loaded = import("${SHARED_TOOL_SPECIFIER}");`, SAMPLE_ID),
     ).toThrow(/动态 import/u);
@@ -400,14 +556,40 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
     expect(transform(`const loaded = import(specifier);`, SAMPLE_ID)).toBeNull();
   });
 
+  // 官方插件只重写 ImportDeclaration / Export*Declaration / ImportExpression；
+  // import=require 与 require() 它一个都不碰，产物里会留整条 /tool barrel。
+  it("import … = require 与 require() 取值点名失败", () => {
+    const transform = defaultGuard();
+
+    expect(() =>
+      transform(`import tool = require("${SHARED_TOOL_SPECIFIER}");`, SAMPLE_ID),
+    ).toThrow(/import … = require/u);
+    expect(() => transform(`const tool = require("${SHARED_TOOL_SPECIFIER}");`, SAMPLE_ID)).toThrow(
+      /require\(/u,
+    );
+    // 静态算不出的说明符交给运行期：守卫不该为它报错。
+    expect(transform(`const tool = require(name);`, SAMPLE_ID)).toBeNull();
+    expect(transform(`const tool = require("./local.ts");`, SAMPLE_ID)).toBeNull();
+  });
+
   it("非标识符的字面量导入名点名失败", () => {
     expect(() =>
       defaultGuard()(`import { "a-b" as value } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID),
     ).toThrow(/字面量名 "a-b"/u);
   });
 
+  // `foo$` 是合法标识符，解析器给的是 Identifier 而不是 Literal，可它带正则元字符，
+  // 官方 transform 的 `new RegExp("^" + name + "$")` 匹配不到。只判字面量那一支时这条会
+  // 掉进「tool-map 没有它」，把「永远路由不了」误报成「重跑 shared 构建就好」。
+  it("带正则元字符的标识符导入名同样点名失败，不落到 tool-map 缺项", () => {
+    expect(() =>
+      defaultGuard()(`import { foo$ } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID),
+    ).toThrow(/不可路由的 shared\/tool 成员 "foo\$"/u);
+  });
+
   it("export … from /tool 的值再导出拒绝，类型再导出整条删除", () => {
     const transform = defaultGuard();
+
     expect(() =>
       transform(`export { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";`, SAMPLE_ID),
     ).toThrow(/再导出/u);
@@ -440,6 +622,7 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
 
   it("先导入再导出同样拒绝，类型面转发放行", () => {
     const transform = defaultGuard();
+
     expect(() =>
       transform(
         `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nexport { fillPlaceholders };`,
@@ -489,6 +672,7 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
         SAMPLE_ID,
       )?.code,
     ).toBe(`import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nexport default other;`);
+
     // TS 只影响类型的包装擦除后仍是同一个值，默认导出的转发判定必须穿透它们。
     for (const wrapped of [
       "(fillPlaceholders)",
@@ -504,6 +688,7 @@ describe("toolImportGuard() 的入口形状与再导出拒绝", () => {
         ),
       ).toThrow(/把 shared\/tool 的值 fillPlaceholders 再导出/u);
     }
+
     expect(
       transform(
         `import { fillPlaceholders } from "${SHARED_TOOL_SPECIFIER}";\nexport default other as unknown;`,

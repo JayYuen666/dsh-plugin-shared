@@ -8,7 +8,7 @@
 // 形状按 unknown 收：跨进程/旧宿主递来的 agent 可能缺 session、缺 ctx，或者服务只装了
 // 一半；这里只做「取得到就取、取不到就回落」，不抛。
 
-import { hasMethods, hasOptionalMethods } from "./record.ts";
+import { fieldOf, hasMethods, hasOptionalMethods } from "./record.ts";
 
 /** 官方工作目录服务的最小读取形状；`get` 缺席是合法的（服务可能只装了一半）。 */
 export interface WorkingDirectoryFace {
@@ -27,9 +27,10 @@ export interface SessionCwdAgent {
       readonly cwd?: unknown;
     };
   };
-  readonly ctx?: {
-    readonly get?: (name: string, strict?: boolean) => unknown;
-  };
+  // 刻意收成 unknown 而不是函数签名：这一跳是**跨进程/旧宿主**递来的形状，现网既有
+  // `get: 1` 这样的半装服务，也有整块 `ctx: 1`。把它声明成函数只会让调用方在类型层
+  // 相信「一定是函数」，从而漏掉运行期那层 typeof 判据——本函数的契约正是替调用方做这件事。
+  readonly ctx?: unknown;
 }
 
 /** 工作目录服务在场守卫：不是记录 ⇒ 没有服务；`get` 存在但不是函数 ⇒ 也不认。
@@ -63,10 +64,27 @@ export function sessionWorkingDirectory(
   agent: SessionCwdAgent | null | undefined,
 ): string | undefined {
   const session = agent?.session;
-  // 这一跳可能是旧宿主/测试替身，ctx 缺席按「服务缺席」处理。
-  const service: unknown = agent?.ctx?.get?.("workingDirectory");
+  // 这一跳可能是旧宿主/测试替身，ctx 缺席按「服务缺席」处理。`?.()` 只挡 null/undefined，
+  // 不校验是不是函数：`get: 1` 这种半装形状会抛 TypeError，而本文件的契约是「取不到就回落」。
+  // 同理 `get` 自身抛错（服务已 dispose、Proxy 已撤销）也只能落回快照，不能让整条读取炸掉。
+  let service: unknown;
+  try {
+    // `ctx` 也按 unknown 读：`ctx: 1` 这类形状连属性访问都会抛，同样归到「服务缺席」。
+    const readService = fieldOf(agent?.ctx, "get");
+    service =
+      typeof readService === "function"
+        ? Reflect.apply(readService, agent?.ctx, ["workingDirectory"])
+        : undefined;
+  } catch {
+    service = undefined;
+  }
   if (session !== undefined && isWorkingDirectory(service)) {
-    const live: unknown = service.get?.(session);
+    let live: unknown;
+    try {
+      live = service.get?.(session);
+    } catch {
+      live = undefined;
+    }
     if (typeof live === "string" && live.length > 0) {
       return live;
     }

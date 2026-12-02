@@ -50,8 +50,40 @@ async function drainFailure(settled: PromiseLike<unknown>): Promise<void> {
  */
 export type { JobOutcome } from "@deepseek-ai/dsh-jobs";
 
-/** 映射只用得到的三个成员（不是整个 ShellProcess：生产者句柄的其余成员与本函数无关）。 */
-export type SettledProcess = Pick<ShellProcess, "status" | "exitCode" | "signal">;
+/**
+ * `jobOutcomeOf` 只接受**已结束**的进程；`SettledStatus` 是那两态的具名集合，供调用点标注用。
+ *
+ * 为什么闸门不在类型层：两个真实生产者都写成「`await proc.done` 之后直接交 `proc`」，而 `proc` 的
+ * 静态类型是官方 `ShellExecution`、status 仍是三态联合——TypeScript 无法表达「await 过 done 之后
+ * status 就只剩两态」，把入参收窄成 `Exclude<..., "running">` 只会让每一处调用点都补一次断言
+ * （实测：两个消费仓的 `host.ts` 与 `lib/rebuild-remote.ts` 调用点都报 TS2345）。
+ * 所以入参取 `OutcomeProcess`（三态照收），真正的闸门是运行期的 `assertSettled`：`exitCode` 在
+ * `running` 时正是 `null`，`?? 0` 会把它静默写成 `completed` + `exit code: 0`，在作业列表里留下
+ * 一条假的成功记录——这一条必须由运行期挡住，不能靠类型。
+ */
+export type SettledStatus = Exclude<ShellProcess["status"], "running">;
+
+/** 已结束进程的形态：给调用点标注一个「done 已 resolve 过」的变量用。 */
+export type SettledProcess = Pick<ShellProcess, "exitCode" | "signal"> & {
+  readonly status: SettledStatus;
+};
+
+/** `jobOutcomeOf` 的入参：只取本函数读的三位，status 三态照收（理由见上）。 */
+export type OutcomeProcess = Pick<ShellProcess, "status" | "exitCode" | "signal">;
+
+/**
+ * 运行期兜底，也是**唯一的**真闸门：类型层按上面那段理由刻意没有收窄，所以 JS 调用方、类型断言
+ * 与「忘了 await done」都会把还在跑的句柄送到这里。判据与类型同源——只要不是这两个终态就当场
+ * 拒绝，绝不猜。
+ * @param status 句柄自报的状态
+ */
+function assertSettled(status: string): asserts status is SettledStatus {
+  if (status !== "completed" && status !== "killed") {
+    throw new TypeError(
+      `jobOutcomeOf 只接受已结束的进程，收到 status=${status}；请先等 done resolve 再读`,
+    );
+  }
+}
 
 /**
  * 已结束进程 → 作业结局。
@@ -59,7 +91,8 @@ export type SettledProcess = Pick<ShellProcess, "status" | "exitCode" | "signal"
  * @returns 交给 {@link JobRegistry} 生产者的结局：killed / completed，理由在 detail；
  *          completed 同时带官方 `exitCode`（作业列表据此画非零退出码的警告点）
  */
-export function jobOutcomeOf(proc: SettledProcess): JobOutcome {
+export function jobOutcomeOf(proc: OutcomeProcess): JobOutcome {
+  assertSettled(proc.status);
   if (proc.status === "killed") {
     // signal 是官方 d.ts 的 `NodeJS.Signals | null`（自然退出为 null），所以判 null 即穷尽。
     return {

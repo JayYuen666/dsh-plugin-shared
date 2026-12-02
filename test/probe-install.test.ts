@@ -27,18 +27,50 @@ interface Fixture {
   cleanup: () => Promise<void>;
 }
 
-/** 假 npm 把收到的参数按行追加到 $FAKE_NPM_LOG；install 步的退出码由 FAKE_NPM_INSTALL_EXIT 控制。 */
-async function makeFixture(installExit?: number, npmMissing = false): Promise<Fixture> {
+/** 假 npm 的 lockfile 形态：ok 带 integrity；no-integrity 缺哈希（git / http tarball 的形状）；
+ *  no-entry 里根本没有条目（"装了个寂寞"）；none 干脆不写锁。 */
+type LockMode = "ok" | "no-integrity" | "no-entry" | "none";
+
+/** 假 npm 把收到的参数按行追加到 $FAKE_NPM_LOG；install 步的退出码由 FAKE_NPM_INSTALL_EXIT 控制。
+ *  锁文件由 lockgen 按当次 package.json 现造——被测脚本的收尾校验读的就是这一份。 */
+async function makeFixture(
+  installExit?: number,
+  npmMissing = false,
+  lockMode: LockMode = "ok",
+): Promise<Fixture> {
   const dir = await mkdtemp(path.join(tmpdir(), "probe-install-test-"));
   const bin = path.join(dir, "bin");
   const logPath = path.join(dir, "calls.log");
   await mkdir(bin);
+  const lockgen = path.join(dir, "lockgen.mjs");
+  await writeFile(
+    lockgen,
+    [
+      'import { readFileSync, writeFileSync } from "node:fs";',
+      'if (process.env["FAKE_NPM_LOCK_MODE"] === "none") { process.exit(0); }',
+      'const m = JSON.parse(readFileSync("package.json", "utf8"));',
+      'const packages = { "": { name: m.name, version: m.version } };',
+      'for (const key of ["dependencies", "devDependencies"]) {',
+      "  for (const name of Object.keys(m[key] ?? {})) {",
+      '    if (process.env["FAKE_NPM_LOCK_MODE"] === "no-entry") { continue; }',
+      '    const entry = { version: "1.0.0", resolved: "https://registry.npmjs.org/" + name };',
+      '    if (process.env["FAKE_NPM_LOCK_MODE"] !== "no-integrity") { entry.integrity = "sha512-fake"; }',
+      '    packages["node_modules/" + name] = entry;',
+      "  }",
+      "}",
+      String.raw`writeFileSync("package-lock.json", JSON.stringify({ name: m.name, lockfileVersion: 3, packages }, null, 2) + "\n");`,
+      "",
+    ].join("\n"),
+  );
   const npm = path.join(bin, "npm");
   const shim = [
     "#!/bin/sh",
     String.raw`printf '%s\n' "$*" >> "$FAKE_NPM_LOG"`,
     'if [ "$1" = "install" ] && [ -n "$FAKE_NPM_INSTALL_EXIT" ]; then',
     "  exit $FAKE_NPM_INSTALL_EXIT",
+    "fi",
+    'if [ "$1" = "install" ] || [ "$1" = "ci" ]; then',
+    `  "${process.execPath}" "${lockgen}" || exit 1`,
     "fi",
     "exit 0",
     "",
@@ -55,13 +87,21 @@ async function makeFixture(installExit?: number, npmMissing = false): Promise<Fi
       spawnSync(process.execPath, [SCRIPT, ...args], {
         cwd: dir,
         encoding: "utf8",
+        // 子进程必须自己到时：两步假 npm 都真起 node 进程，任何一步卡住（或将来夹具里多一步）
+        // 都会让 CI 在这一格挂到 job 级超时。到时被杀后 status/signal 与「脚本报错」可区分，
+        // 断言读的是 calls/status，不是时长。
+        timeout: 120_000,
+        killSignal: "SIGKILL",
         env: {
           ...process.env,
-          // PATH 只含 bin：无执行位的假 npm 是唯一候选，spawnSync 才确定性地报启动失败
-          // （否则 libuv 会跳过它继续搜 PATH，跑到机器上真实的 npm，错误路径根本触发不了）。
-          PATH: npmMissing ? bin : `${bin}:${process.env["PATH"]}`,
+          // PATH 只含 bin，**两种夹具都一样**：这样「假 npm 没执行位」与「假 npm 起不来」
+          // 才都确定性地落成 spawn 失败（libuv 找不到别的候选，不会跳到机器上真实的 npm）。
+          // 以前只在 npmMissing 分支裁掉宿主 PATH，正常分支保留它——那一半等于允许 libuv 在
+          // 假 npm 启动失败时继续搜下去，于是本该红的用例可能拿真 npm 跑绿。
+          PATH: bin,
           FAKE_NPM_LOG: logPath,
           FAKE_NPM_INSTALL_EXIT: installExit === undefined ? "" : String(installExit),
+          FAKE_NPM_LOCK_MODE: lockMode,
         },
       }),
     calls: async () => {
@@ -87,6 +127,7 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     const fx = await makeFixture();
     try {
       const result = fx.run(["ms"]);
+
       expect(result.status).toBe(0);
       await expect(fx.calls()).resolves.toStrictEqual([INSTALL_ARGS, CI_ARGS]);
     } finally {
@@ -124,9 +165,11 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     try {
       for (const spec of ["react-dom@catalog:", "ms@workspace:^"]) {
         const result = fx.run([spec]);
+
         expect(result.status).toBe(2);
         expect(result.stderr).toContain("工作区协议");
       }
+
       expect(readManifest(fx.dir).devDependencies).toBeUndefined();
       await expect(fx.calls()).resolves.toStrictEqual([]);
     } finally {
@@ -138,6 +181,7 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     const fx = await makeFixture();
     try {
       const result = fx.run(["--prdo", "ms"]);
+
       expect(result.status).toBe(2);
       expect(result.stderr).toContain("未知选项");
       await expect(fx.calls()).resolves.toStrictEqual([]);
@@ -164,6 +208,7 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
         `${JSON.stringify({ name: FIXTURE_NAME, version: "1.0.0", devDependencies: [] })}\n`,
       );
       const result = fx.run(["ms"]);
+
       expect(result.status).toBe(2);
       expect(result.stderr).toContain("不是对象");
       expect(readManifest(fx.dir).devDependencies).toStrictEqual([]);
@@ -180,8 +225,98 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
         `${JSON.stringify({ name: FIXTURE_NAME, version: "1.0.0", workspaces: ["a"] })}\n`,
       );
       const result = fx.run(["ms"]);
+
       expect(result.status).toBe(2);
       expect(result.stderr).toContain("workspace");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("祖先目录带 workspaces 也拒绝（npm 会向上查找工作区根）", async () => {
+    const fx = await makeFixture();
+    const parent = path.join(fx.dir, "..", `probe-install-ws-${String(Date.now())}`);
+    try {
+      const inner = path.join(parent, "probe");
+      await mkdir(inner, { recursive: true });
+      await writeFile(
+        path.join(parent, MANIFEST),
+        `${JSON.stringify({ name: "ws-root", version: "1.0.0", workspaces: ["probe"] })}\n`,
+      );
+      await writeFile(path.join(inner, MANIFEST), BASE_MANIFEST);
+      // oxlint-disable-next-line node/no-sync -- 被测对象是同步编排的 CLI
+      const result = spawnSync(process.execPath, [SCRIPT, "ms"], {
+        cwd: inner,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${path.join(fx.dir, "bin")}:${process.env["PATH"]}` },
+      });
+
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain("祖先");
+      // 原样保留：探针目录的 manifest 一个字节都不该被改写。
+      expect(readFileSync(path.join(inner, MANIFEST), "utf8")).toBe(BASE_MANIFEST);
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+      await fx.cleanup();
+    }
+  });
+
+  it("保留名（__proto__ / constructor / prototype）与非法包名当场拒绝", async () => {
+    const fx = await makeFixture();
+    try {
+      for (const spec of ["__proto__@1.0.0", "constructor@1.0.0", "prototype@1.0.0"]) {
+        const result = fx.run([spec]);
+
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("保留名");
+      }
+      // 包名文法：npm 不接受的名字写进依赖表只会让解析期报错，探针要在这里先拒。
+      for (const spec of ["带中文@1.0.0", "a b@1.0.0"]) {
+        const result = fx.run([spec]);
+
+        expect(result.status).toBe(2);
+        expect(result.stderr).toContain("包名不符合");
+      }
+
+      expect(readManifest(fx.dir).devDependencies).toBeUndefined();
+      await expect(fx.calls()).resolves.toStrictEqual([]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("锁条目缺 integrity 就判红（npm ci 不会做哈希校验）", async () => {
+    const fx = await makeFixture(undefined, false, "no-integrity");
+    try {
+      const result = fx.run(["ms"]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("没有 integrity");
+      expect(result.stderr).toContain("ms");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("锁里没有 node_modules/<name> 条目就判红（声明的依赖等于没装）", async () => {
+    const fx = await makeFixture(undefined, false, "no-entry");
+    try {
+      const result = fx.run(["ms"]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("没有 node_modules");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("npm ci 之后读不出 lockfile 就判红", async () => {
+    const fx = await makeFixture(undefined, false, "none");
+    try {
+      const result = fx.run(["ms"]);
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("package-lock.json");
     } finally {
       await fx.cleanup();
     }
@@ -191,6 +326,7 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     const fx = await makeFixture(1);
     try {
       const result = fx.run(["ms"]);
+
       expect(result.status).toBe(1);
       await expect(fx.calls()).resolves.toStrictEqual([INSTALL_ARGS]);
     } finally {
@@ -202,6 +338,7 @@ describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子�
     const fx = await makeFixture(undefined, true);
     try {
       const result = fx.run(["ms"]);
+
       expect(result.status).toBe(1);
       expect(result.stderr).toContain("npm 无法启动");
       await expect(fx.calls()).resolves.toStrictEqual([]);

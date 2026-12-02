@@ -28,8 +28,19 @@ export interface RemoteMounter {
 }
 
 /** 这个值能当远程通道用吗（只核我们要调的那一位；服务来自别的实现或版本时保守当作没有）。 */
-export const isRemoteMounter = (value: unknown): value is RemoteMounter =>
-  isRecord(value) && typeof value["$mount"] === "function";
+export const isRemoteMounter = (value: unknown): value is RemoteMounter => {
+  if (!isRecord(value)) {
+    return false;
+  }
+  // 读 `$mount` 可能触发 getter。这里必须与 `remoteMounterOf` 的契约一致：任何读取异常都折成
+  // 「没有远程通道」（见该函数注释）。漏在这里时，抛错的 getter 会越过 `remoteMounterOf` 的
+  // try（那段只包 `ctx.get`）直接打断卡片装配——正是本模块声称不会发生的那种失败。
+  try {
+    return typeof value["$mount"] === "function";
+  } catch {
+    return false;
+  }
+};
 
 /** 读取 `remote` 服务：任何读取异常都折成「没有远程通道」，不打断卡片装配。 */
 export interface RemoteReaderContext extends RemoteHost {

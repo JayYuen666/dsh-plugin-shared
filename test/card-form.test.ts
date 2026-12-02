@@ -36,15 +36,18 @@ describe("withDraftField", () => {
   it("返回新记录，不改入参", () => {
     const before = { model: "old" };
     const after = withDraftField(before, "model", "new");
+
     expect(after).toStrictEqual({ model: "new" });
     expect(before).toStrictEqual({ model: "old" });
   });
 
   it("__proto__ 字段落成自有数据属性，不污染原型", () => {
     const next = withDraftField({}, "__proto__", { polluted: true });
+
     expect(Object.hasOwn(next, "__proto__")).toBe(true);
     expect(Object.getPrototypeOf(next)).toBe(Object.prototype);
-    expect(next["polluted"]).toBeUndefined();
+    // 走 Reflect.get 而不是下标：泛型返回值把键收窄成 "__proto__"，下标取别的键类型不过。
+    expect(Reflect.get(next, "polluted")).toBeUndefined();
   });
 });
 
@@ -61,5 +64,18 @@ describe("effectiveField", () => {
     expect(
       effectiveField({ constructor: "draft" }, { constructor: "snapshot" }, "constructor"),
     ).toBe("draft");
+  });
+
+  it("快照一侧同样只认自有键：原型成员不是设置值", () => {
+    // 字段名来自数据时（旧 profile 里的键、schema 驱动的名字），`Reflect.get` 会把
+    // `toString` / `hasOwnProperty` 这些原型函数当成「当前设置值」交给卡片渲染。
+    expect(effectiveField({}, {}, "toString")).toBeUndefined();
+    expect(effectiveField({}, {}, "hasOwnProperty")).toBeUndefined();
+  });
+
+  it("快照不是对象时按缺席处理，不抛 TypeError", () => {
+    // `Reflect.get(null, key)` 直接抛；「快照还没到」是正常形态，不能把卡片的渲染打断。
+    expect(effectiveField({}, null as unknown as object, "model")).toBeUndefined();
+    expect(effectiveField({}, 0 as unknown as object, "model")).toBeUndefined();
   });
 });

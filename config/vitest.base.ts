@@ -62,9 +62,11 @@ const COVERAGE_BASE: CoverageConfig = {
     "client.js",
     "agents/**",
     "scripts/**",
-    // 声明文件没有可执行语句，两种扩展名都挡在统计范围外。
+    // 声明文件没有可执行语句，三种扩展名都挡在统计范围外（.d.cts 曾漏掉：CommonJS 形态的
+    // 声明文件同样只有类型，进分母只会把 100% 门槛变成一张随依赖类型面浮动的表）。
     "**/*.d.ts",
     "**/*.d.mts",
+    "**/*.d.cts",
   ],
   reporter: ["text", "json-summary", "json"],
   reportsDirectory: "coverage",
@@ -112,21 +114,30 @@ export interface PackageVitestOptions {
 }
 
 /**
- * 只保留值不为 `undefined` 的键：覆盖项里的 `undefined` 表示"继承"，不是"清空"。
+ * 只保留值不为 `undefined` 也不为 `null` 的键：两者都表示"继承"，不是"清空"。
  *
  * 为什么运行期还要过滤：`exactOptionalPropertyTypes` 只挡得住字面量；JS 调用方、经断言或
- * 外部数据构造出来的对象仍可能带着 `undefined` 属性。`thresholds: { lines: undefined }`
+ * 外部数据构造出来的对象仍可能带着 `undefined` / `null` 属性。`thresholds: { lines: undefined }`
  * 合并后会被 vitest 当成"这一项没有阈值"直接跳过（`threshold === void 0` 即 continue），
  * 于是 66.66% 的行覆盖也能 exit 0；`exclude: undefined` 则会在启动期炸成
  * `resolved.coverage.exclude is not iterable`。两者都是"缺件看起来像通过"的同一类。
  *
- * @param value - 覆盖项；`undefined` 时返回空对象
- * @returns 去掉 `undefined` 值之后的浅拷贝
+ * `null` 走同一支是被实测逼出来的：`{ ...COVERAGE_BASE, ...{ exclude: null } }` 之后
+ * `exclude` 就是 `null`（不是 `undefined`，`??` 不接），vitest 启动期才炸
+ * `resolved.coverage.exclude is not iterable`；而写 `exclude: null` 的人想要的显然是"保留默认"。
+ * 只删 `undefined` 就等于让同一语义的两种写法一个继承、一个炸。
+ *
+ * @param value - 覆盖项；`undefined` / `null` 时返回空对象
+ * @returns 去掉 `undefined` 与 `null` 值之后的浅拷贝
  */
-function inheritUndefined<Value extends object>(value: Value | undefined): Partial<Value> {
+function inheritUndefined<Value extends object>(value: Value | undefined | null): Partial<Value> {
+  if (value === undefined || value === null) {
+    return {};
+  }
   const inherited: Partial<Value> = { ...value };
   for (const key of Object.keys(inherited)) {
-    if (Reflect.get(inherited, key) === undefined) {
+    const entry: unknown = Reflect.get(inherited, key);
+    if (entry === undefined || entry === null) {
       Reflect.deleteProperty(inherited, key);
     }
   }
@@ -153,7 +164,13 @@ function mergeTest(override: TestConfig | undefined): TestConfig {
   if (override.server !== undefined) {
     const ownInline = override.server.deps?.inline;
     // `true` 是"全部内联"，比基线名单更强，原样保留；数组则只许追加，不许删掉共享包那条。
-    const inline = ownInline === true ? true : [SHARED_INLINE, ...(ownInline ?? [])];
+    // 只认 `true` 与数组两种形态：其余取值（`false` 是最容易误写的一种，而
+    // `ServerDepsOptions.inline` 的类型本来就是 `(string | RegExp)[] | true`）必须退回基线名单。
+    // 直接展开一个非数组会抛 `ownInline is not iterable`，把「想关掉内联」的配置错误变成一张
+    // 看不懂的启动栈；而真要关掉共享包内联又与这个文件存在的理由矛盾，所以这里静默保留基线，
+    // 由类型检查去报那一处误写。
+    const inline =
+      ownInline === true ? true : [SHARED_INLINE, ...(Array.isArray(ownInline) ? ownInline : [])];
     merged.server = {
       ...override.server,
       deps: { ...override.server.deps, inline },
@@ -181,16 +198,27 @@ export async function assertCoverageIncludeMatches(
   root: string,
   exclude: readonly string[],
 ): Promise<void> {
-  // 每个模式只取第一条命中就收工：这里判的是"有没有测量对象"，不是给覆盖率做统计。
-  // 模式只有几条，串行足够快；iterator.next() 不走 for await，避免 no-await-in-loop。
+  // 每个模式逐个取命中，取到第一份**文件**就收工：这里判的是"有没有测量对象"，不是给覆盖率做统计。
+  // 模式只有几条，串行足够快。
+  //
+  // 必须带 withFileTypes 并用 isFile() 过滤：不带时拿不到 Dirent 信息，`glob("dist/**")` 的
+  // 首项就是目录 `dist` 自己——一个只匹配到目录的 include（比如把 `lib/**/*.ts` 误写成
+  // `lib/**`）会在这里被判成"命中存在"，而 v8 侧一份文件都没有，四项 100% 照旧全绿。
   const missing: string[] = [];
+  // 循环里的 await 是刻意的、也是这条判据唯一干净的写法：`glob` 只吐异步迭代器，
+  // 而这里要「取到第一份文件就收工」——先展开成全量数组再 some(…) 会把整个命中面读进内存，
+  // 而且 `Array.fromAsync` 不在本包 ES2024 的 lib 里。串行开销可忽略：模式只有几条。
   for (const pattern of patterns) {
-    const iterator = glob(pattern, { cwd: root, exclude: [...exclude] });
-    // oxlint-disable-next-line no-await-in-loop -- 模式只有几条，串行取首条命中即可
-    const first = await iterator.next();
-    // oxlint-disable-next-line no-await-in-loop -- 同上，关闭 iterator 释放句柄
-    await iterator.return?.();
-    if (first.done === true) {
+    const iterator = glob(pattern, { cwd: root, exclude: [...exclude], withFileTypes: true });
+    let hitFile = false;
+    // oxlint-disable-next-line eslint/no-await-in-loop -- 见上：glob 只有异步迭代器，且要短路
+    for await (const entry of iterator) {
+      if (entry.isFile()) {
+        hitFile = true;
+        break;
+      }
+    }
+    if (!hitFile) {
       missing.push(pattern);
     }
   }
@@ -225,7 +253,14 @@ export function definePackageConfig(options: PackageVitestOptions): PackageConfi
   if (coverageInclude.length === 0 || coverageInclude.some((entry) => entry.trim().length === 0)) {
     throw new Error("coverageInclude 不能为空或含空串：缺了测量对象，阈值仍会全绿。");
   }
-  if (test !== undefined && Object.hasOwn(test, "coverage")) {
+  // `test: null` 也要放过：`Object.hasOwn(null, …)` 抛的是 TypeErrors（`Cannot convert
+  // undefined or null to object`），错误信息里既没有字段名也没有"覆盖项"三个字，读起来像是
+  // 配置文件本身坏了。null 与 undefined 一样按"没写"处理。
+  // 收成 `unknown` 再判：`test` 的静态类型已经排除 null（所以直接比 `!== null` 会被
+  // no-unnecessary-condition 判成死分支），但这条判据存在的理由恰恰是「JS 调用方与断言
+  // 构造出来的对象不信类型声明」——用 `typeof` 收窄才能既保住运行期兜底又不留死条件。
+  const testExtra: unknown = options.test;
+  if (typeof testExtra === "object" && testExtra !== null && Object.hasOwn(testExtra, "coverage")) {
     throw new Error("test.coverage 不允许：覆盖率请走 coverage 参数逐键合并。");
   }
   const coverageOverrides = inheritUndefined(coverage);

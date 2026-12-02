@@ -22,12 +22,40 @@ import { isMainModule } from "./build-shared.mjs";
 const outDir = path.join(import.meta.dirname, "dist");
 
 /**
+ * 把任意值按 `unknown` 交出来：给「运行期可能是任何东西」的入参守卫用。
+ *
+ * 为什么要一个函数而不是行内类型注解：把类型注解放进表达式里（与代码同一行）会撞 oxlint 的
+ * no-inline-comments；而直接拿 JSDoc 声明的 `string` 去比又会被 no-unnecessary-condition 判成
+ * 死分支。收成一个单参数函数，两边都干净，调用点也只多一次赋值。
+ * @param {unknown} value 任意值
+ * @returns {unknown} 同一个值，类型面上是 unknown
+ */
+function asUnknown(value) {
+  return value;
+}
+
+/**
  * 清空一个目录；目录不存在视为成功（force 只忽略 ENOENT，EPERM/EBUSY/EACCES 会抛出）。
+ *
+ * 入参先判：本函数是整棵 dist 的 `rm -rf`，把空串、相对路径或不是字符串的值喂进来时，
+ * Node 会按进程 cwd 解析——调用点从别的工作目录起脚本，删掉的就不是本包的 dist。判定放在
+ * rm 之前，抛 TypeError 点名收到的值，而不是让它在文件系统层变成一次误删。
+ *
+ * 重试只为 Windows 那格：杀毒/索引服务短暂占用目录时 rm 会抛 EPERM/EBUSY，Node 只在给了
+ * maxRetries 时才重试（默认 0 次）。Linux/macOS 上是空转，不影响 ENOENT 的被忽略语义。
  * @param {string} dir 目标目录的绝对路径
  * @returns {Promise<void>}
  */
 export async function cleanDist(dir) {
-  await rm(dir, { recursive: true, force: true });
+  // 先收回 `unknown`：JSDoc 声明的是 string，但这条守卫的存在理由恰恰是「运行期可能是任何值」，
+  // 拿声明类型直接比会被判成死分支。收窄之后再拼报错串，String() 才不是多余的转换。
+  // 类型注解放独立一行：行内 JSDoc（`const x = /** @type {unknown} */ (dir)`）撞 no-inline-comments。
+  const value = asUnknown(dir);
+  if (typeof value !== "string" || value === "" || !path.isAbsolute(value)) {
+    const shown = typeof value === "string" ? value : String(value);
+    throw new TypeError(`cleanDist 只接受绝对路径，收到：${shown}`);
+  }
+  await rm(value, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
 }
 
 /**

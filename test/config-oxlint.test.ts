@@ -11,6 +11,7 @@ import {
   REGEXP_RULES,
   RETIRED_OFFS,
   SCRIPTS_OVERRIDES,
+  SONARJS_RULES,
   TEST_FILE_OVERRIDES,
   TEST_OVERRIDES,
   UNTYPED_SCRIPT_OVERRIDES,
@@ -24,7 +25,7 @@ import {
   resolveModuleEntry,
 } from "../config/oxlint.base.ts";
 import type { OffReason, RuleTable } from "../config/oxlint.base.ts";
-import type { ExternalPluginEntry } from "oxlint";
+import type { ExternalPluginEntry, OxlintOverride } from "oxlint";
 
 /** 取一条规则设置里的severity（oxlint 的设置可以是 `"off"` 或 `["off", {…}]`）。 */
 function severity(setting: unknown): string {
@@ -36,6 +37,35 @@ function offKeys(rules: RuleTable | undefined): string[] {
   return Object.entries(rules ?? {})
     .filter(([, setting]) => severity(setting) === "off")
     .map(([rule]) => rule);
+}
+
+/**
+ * 把若干张规则表与若干条 override 里的 off 键并成一张集合。
+ *
+ * 为什么要有第二份摊平：`OFF_JUSTIFICATIONS` 是**全仓**关规则的登记，而它在各处生效的位置
+ * 分散在 `BASE_RULES` / `SONARJS_RULES` 与五条内建 override（`PROD_OVERRIDES` 也关规则，早先
+ * 的用例漏了它）。只按其中几张表算会漏，漏掉的方向恰恰是「表里有、实际没关」，这条判据就失效。
+ *
+ * @param tables - 直的规则表
+ * @param overrides - 内建 override（每条带自己的 rules）
+ * @returns 去重后的 off 键集合；插件级通配 `vitest/*` 这类键按原样保留
+ */
+function offKeysEverywhere(
+  tables: readonly (RuleTable | undefined)[],
+  overrides: readonly OxlintOverride[],
+): Set<string> {
+  const keys = new Set<string>();
+  for (const table of tables) {
+    for (const key of offKeys(table)) {
+      keys.add(key);
+    }
+  }
+  for (const override of overrides) {
+    for (const key of offKeys(override.rules)) {
+      keys.add(key);
+    }
+  }
+  return keys;
 }
 
 /**
@@ -144,11 +174,13 @@ function loadPlugin(id: keyof typeof PLUGIN_MODULES): PluginModule {
 describe("definePluginConfig：关规则必须留依据", () => {
   it("jsPlugins：默认解析到本包的四个常挂插件入口", () => {
     const cfg = definePluginConfig();
+
     expect(cfg.jsPlugins ?? []).toHaveLength(4);
   });
 
   it("jsPlugins：调用方自带 regexp 入口时不再解析本包那一份，同一条插件只挂一次", () => {
     const cfg = definePluginConfig({ jsPlugins: [OWN_REGEXP_ENTRY] });
+
     expect(cfg.jsPlugins ?? []).toHaveLength(4);
     expect(
       (cfg.jsPlugins ?? []).filter((entry) => entryText(entry).includes("regexp")),
@@ -196,6 +228,7 @@ describe("definePluginConfig：关规则必须留依据", () => {
       specifier: "/own/node_modules/eslint-plugin-regexp/index.js",
     };
     const cfg = resolveBundledJsPlugins([aliasRegexp], BUNDLED_RESOLVERS);
+
     expect(cfg).toContain(REGEXP_ENTRY);
     expect(cfg).toContain(aliasRegexp);
     expect(cfg).toHaveLength(5);
@@ -204,6 +237,7 @@ describe("definePluginConfig：关规则必须留依据", () => {
   it("jsPlugins：同名前缀的 fork 路径不算本包，缺 regexp 时仍要解析本包", () => {
     const fork = "/own/eslint-plugin-regexp-fork.js";
     const cfg = resolveBundledJsPlugins([fork], BUNDLED_RESOLVERS);
+
     expect(cfg).toContain(REGEXP_ENTRY);
     expect(cfg).toContain(fork);
     expect(cfg).toHaveLength(5);
@@ -212,16 +246,20 @@ describe("definePluginConfig：关规则必须留依据", () => {
   it("jsPlugins：同一插件给了两条入口直接抛，不把重复注册留给 oxlint", () => {
     const first: ExternalPluginEntry = { name: "regexp", specifier: "/a/regexp.js" };
     const second: ExternalPluginEntry = { name: "regexp", specifier: "/b/regexp.js" };
+
     expect(() => resolveBundledJsPlugins([first, second], BUNDLED_RESOLVERS)).toThrow(
       /只允许一条/u,
     );
+
     const sonarA: ExternalPluginEntry = { name: "sonarjs", specifier: "/a/sonar.js" };
     const sonarB: ExternalPluginEntry = { name: "sonarjs", specifier: "/b/sonar.js" };
+
     expect(() => resolveJsPlugins([sonarA, sonarB], () => BUNDLED_ENTRY)).toThrow(/只允许一条/u);
   });
 
   it("jsPlugins：resolvers 按 label 注入，sonarjs 也一样生效", () => {
     const cfg = resolveBundledJsPlugins(undefined, BUNDLED_RESOLVERS);
+
     expect(cfg).toStrictEqual([BUNDLED_ENTRY, REGEXP_ENTRY, ZOD_ENTRY, E18E_ENTRY]);
   });
 
@@ -239,6 +277,7 @@ describe("definePluginConfig：关规则必须留依据", () => {
       },
       importResolve: () => url.href,
     });
+
     expect(entry).toBe(fileURLToPath(url));
   });
 
@@ -314,6 +353,7 @@ describe("definePluginConfig：关规则必须留依据", () => {
   it("基线的插件级通配键只兜基线，调用方的同一族 off 要自带依据", () => {
     const cfg = definePluginConfig();
     const vitestOff = offKeys(cfg.rules).filter((rule) => rule.startsWith("vitest/"));
+
     expect(vitestOff.length).toBeGreaterThan(60);
     // OFF_JUSTIFICATIONS 里 vitest/* 的"仅限特定文件"理由不能替调用方的全局 off 背书：
     // 没有 offReasons 时抛，而且不能借基线 wildcard 过关。
@@ -342,10 +382,15 @@ describe("syncIoScopes：写侧豁免按文件生效", () => {
       syncIoScopes: [{ files: [LOCK_FILE], apis: [WRITE_API] }],
     });
     const scope = cfg.overrides?.[5];
+
     expect(scope?.files).toStrictEqual([LOCK_FILE]);
+
     const setting = scope?.rules?.["node/no-sync"];
+
     expect(Array.isArray(setting) ? setting[0] : setting).toBe("error");
+
     const ignores = ignoresOf(setting);
+
     expect(ignores).toContain(WRITE_API);
     // 基线只读名单必须一起带上：override 对同一条规则是整条设置替换（oxlint 1.90 实测——
     // override 只写 ignores:["readFileSync"] 时，基线豁免过的 existsSync 在那个文件里变成报的）。
@@ -374,6 +419,7 @@ describe("syncIoScopes：写侧豁免按文件生效", () => {
         },
       },
     });
+
     expect(ignoresOf(cfg.overrides?.[5]?.rules?.["node/no-sync"])).toContain("rmSync");
     expect(offKeys(cfg.overrides?.[6]?.rules)).toStrictEqual(["eslint/no-console"]);
   });
@@ -392,6 +438,7 @@ describe("syncIoScopes：写侧豁免按文件生效", () => {
       syncIoScopes: [{ files: ["lib/fs-io.ts"], apis: ["readFileSync", WRITE_API] }],
     });
     const ignores = ignoresOf(cfg.overrides?.[5]?.rules?.["node/no-sync"]) ?? [];
+
     expect(ignores.filter((name) => name === "readFileSync")).toStrictEqual(["readFileSync"]);
   });
 });
@@ -403,7 +450,9 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
         OFF_JUSTIFICATIONS[rule] === undefined &&
         OFF_JUSTIFICATIONS[`${rule.slice(0, rule.indexOf("/"))}/*`] === undefined,
     );
+
     expect(undocumented).toStrictEqual([]);
+
     for (const [, justification] of Object.entries(OFF_JUSTIFICATIONS)) {
       expect(KINDS).toContain(justification.kind);
       expect(justification.note.trim().length).toBeGreaterThan(0);
@@ -412,19 +461,28 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
   });
 
   it("依据表里不许留已经不再关着的规则（表就是关规则的登记，不是愿望清单）", () => {
-    const stillOff = new Set([
-      ...offKeys(BASE_RULES),
-      ...offKeys(TEST_OVERRIDES.rules),
-      ...offKeys(TEST_FILE_OVERRIDES.rules),
-      ...offKeys(SCRIPTS_OVERRIDES.rules),
-      ...offKeys(UNTYPED_SCRIPT_OVERRIDES.rules),
-    ]);
+    const stillOff = offKeysEverywhere(
+      [BASE_RULES, SONARJS_RULES],
+      [
+        TEST_OVERRIDES,
+        TEST_FILE_OVERRIDES,
+        SCRIPTS_OVERRIDES,
+        UNTYPED_SCRIPT_OVERRIDES,
+        PROD_OVERRIDES,
+      ],
+    );
     // 表上登记了依据、但没有任何地方真的关着它 = 愿望清单，不是登记表
     const stale = Object.keys(OFF_JUSTIFICATIONS).filter(
       (rule) => !rule.endsWith("/*") && !stillOff.has(rule),
     );
+
     expect(stale).toStrictEqual([]);
   });
+
+  // 这里刻意**不**再加一条「measured 非零却已不再关着就判红」的用例：上面那条按「键在不在」
+  // 判，已经覆盖同一个集合——`stale` 就是「登记了却没关」，与 measured 的取值无关；而零命中在
+  // 依据表里是合法的一档（按文件种类收窄、在需要它的那一面没有副作用命中，例如 scripts/*.mjs
+  // 的类型感知规则整片关掉，实测放开后 0 条），不能反过来判红。
 
   it("标题开头术语走 prefer-lowercase-title 自带的 allowedPrefixes，不改测试名也不关规则", () => {
     // 只登记真正的技术名：实测 oxlint 1.86 是"前缀一命中就整条标题免检"（登记 CSRF 之后，
@@ -433,6 +491,7 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
     // （细节：命中前缀之后下一个字符必须是术语边界，短一级的登记项如 Retry 会被检查指出。）
     const override = makeTestFileOverrides({ titlePrefixes: ["UsageWatch", "CSRF"] });
     const setting = override.rules?.["vitest/prefer-lowercase-title"];
+
     expect(Array.isArray(setting) ? setting[1] : undefined).toStrictEqual({
       allowedPrefixes: ["UsageWatch", "CSRF"],
     });
@@ -444,6 +503,7 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
 
   it("expect-expect 的断言函数名跟 vitest flavor 的官方默认一致（含 node:assert 那一族）", () => {
     const setting = TEST_FILE_OVERRIDES.rules?.["vitest/expect-expect"];
+
     expect(Array.isArray(setting) ? setting[1] : undefined).toStrictEqual({
       assertFunctionNames: VITEST_ASSERTION_DEFAULTS,
     });
@@ -458,15 +518,18 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
   it("包内 helper 里断言的用例走规则自己的名单，而不是关规则或补假断言", () => {
     const override = makeTestFileOverrides({ assertionHelpers: ["assertSameLedger"] });
     const setting = override.rules?.["vitest/expect-expect"];
+
     expect(Array.isArray(setting) ? setting[1] : undefined).toStrictEqual({
       assertFunctionNames: [...VITEST_ASSERTION_DEFAULTS, "assertSameLedger"],
     });
     // 只替换 expect-expect 这一条：其余用例结构类判断原样带过来
     expect(severity(override.rules?.["vitest/valid-title"])).toBe("error");
     expect(override.files).toStrictEqual(TEST_FILE_OVERRIDES.files);
+
     // definePluginConfig 把它接进 overrides[1]
     const cfg = definePluginConfig({ assertionHelpers: ["assertSameLedger"] });
     const second = cfg.overrides?.[1]?.rules?.["vitest/expect-expect"];
+
     expect(JSON.stringify(second)).toContain("assertSameLedger");
   });
 
@@ -488,6 +551,7 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
       ...offKeys(SCRIPTS_OVERRIDES.rules),
       ...offKeys(UNTYPED_SCRIPT_OVERRIDES.rules),
     ]);
+
     expect(RETIRED_OFFS.filter((rule) => stillOff.has(rule))).toStrictEqual([]);
     expect(RETIRED_OFFS.length).toBeGreaterThan(0);
   });
@@ -503,7 +567,6 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
     for (const rule of [
       "vitest/no-hooks",
       "vitest/no-conditional-in-test",
-      "vitest/max-expects",
       "vitest/prefer-expect-assertions",
       "vitest/require-test-timeout",
       "vitest/prefer-to-be-truthy",
@@ -513,6 +576,11 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
       expect(severity(BASE_RULES[rule])).toBe("off");
       expect(TEST_FILE_OVERRIDES.rules?.[rule]).toBeUndefined();
     }
+  });
+
+  it("max-expects 在用例文件上开回来，但用 20 的宽上限只挡超长用例", () => {
+    expect(severity(BASE_RULES["vitest/max-expects"])).toBe("off");
+    expect(TEST_FILE_OVERRIDES.rules?.["vitest/max-expects"]).toStrictEqual(["error", { max: 20 }]);
   });
 
   it("包级例外不串味：上一条用例登记的例外不许替下一条的无依据 off 背书", () => {
@@ -571,6 +639,7 @@ describe("关规则依据表要自洽（OFF_JUSTIFICATIONS）", () => {
       measured: 0,
       note: "退役规则不该再被关",
     };
+
     expect(() =>
       definePluginConfig({
         extraRules: { [retired]: "off" },
@@ -613,6 +682,7 @@ describe("vitest 规则全集快照与 oxlint --rules 实际输出一致（不�
       stdout.matchAll(/^\| (?<rule>[^|\s]+)\s+\| vitest\s+\|/gmu),
       (match) => match.groups?.["rule"] ?? "",
     );
+
     // 空集不算通过：解析不到任何行说明输出格式变了，检查什么都没量到。
     expect(
       names.length,
@@ -634,6 +704,7 @@ describe("js plugin 规则表与插件实际规则集一致（上游改名/删�
       .filter(([rule, setting]) => rule.startsWith("regexp/") && setting !== "off")
       .map(([rule]) => rule)
       .toSorted();
+
     expect(Object.keys(REGEXP_RULES).toSorted()).toStrictEqual(recommended);
   });
 
@@ -643,6 +714,7 @@ describe("js plugin 规则表与插件实际规则集一致（上游改名/删�
       .map(([rule]) => rule)
       .filter((rule) => rule !== "zod/consistent-schema-var-name")
       .toSorted();
+
     expect(Object.keys(ZOD_RULES).toSorted()).toStrictEqual(recommended);
     expect(ZOD_RULES).not.toHaveProperty("zod/consistent-schema-var-name");
   });
@@ -687,11 +759,15 @@ describe("js plugin 规则表与插件实际规则集一致（上游改名/删�
     expect(PROD_OVERRIDES.files).toStrictEqual(["lib/**", "src/**", "host.ts", "cli-main.ts"]);
     // `src/foo.test.ts` 同时命中 PROD.files 与 TEST_OVERRIDES；没有 excludeFiles 时
     // 后者的 error 会把 BASE_RULES 里关掉的这条重新打开（实测四种组合，只有加 exclude 有效）。
-    expect(PROD_OVERRIDES.excludeFiles).toStrictEqual([
+    // 排除范围必须覆盖**整棵测试树**：只挡用例命名时，`src/test/**` 下的 helper 既不在用例的
+    // 结构规则里，又背着生产代码的这条要求，两边都没覆盖它。期望值独立写死，不从
+    // TEST_OVERRIDES.files 抄——两处一起改才可能一起错。
+    expect([...TEST_OVERRIDES.files]).toStrictEqual([
       "**/*.test.ts",
       "**/*.test.tsx",
-      "**/__tests__/**/*.spec.ts",
-      "**/test/**/*.spec.ts",
+      "**/test/**",
+      "**/__tests__/**",
     ]);
+    expect(PROD_OVERRIDES.excludeFiles).toStrictEqual([...TEST_OVERRIDES.files]);
   });
 });

@@ -22,4 +22,11 @@ describe("shq", () => {
       expect(() => shq("a\u0000b", platform)).toThrow(/NUL/u);
     }
   });
+
+  it("闭集外的方言在运行期就抛错，不静默按 POSIX 处理", () => {
+    // Windows 上按 POSIX 走等于没有转义：`"pwsh"` / `"cmd"` 这类上游原样透传必须炸。
+    for (const platform of ["pwsh", "cmd", "win64", ""]) {
+      expect(() => shq("a b", platform as "posix")).toThrow(/unknown shell platform/u);
+    }
+  });
 });

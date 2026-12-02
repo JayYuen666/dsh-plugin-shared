@@ -55,15 +55,69 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   }
 }
 
-/** 读取抛错（恶意 getter / Proxy 的 get trap）时的共同结局：按「该成员取不到」处理。 */
-function readMember(value: Record<string, unknown>, key: string): unknown {
-  let member: unknown;
+/** 一次成员读取的结果：`failed` 为真表示**读取本身抛错**，而不是「值就是 undefined」。
+ *
+ * 两者必须分开：`{ get: undefined }` 是「这一位没装」，可以按缺席处理；而读取抛错的
+ * 服务连问都问不了，之后 `service.get?.(…)` 一定再抛一次。折成同一个 undefined 会让
+ * {@link hasOptionalMethods} 把坏服务判成「有这项能力」。 */
+interface MemberRead {
+  readonly failed: boolean;
+  readonly member: unknown;
+}
+
+/** 读一次成员，把抛错折成 `failed` 标记（恶意 getter / Proxy 的 get trap / 撤销的 Proxy）。 */
+function readMemberOf(value: object, key: string): MemberRead {
   try {
-    member = value[key];
+    return { failed: false, member: Reflect.get(value, key) };
   } catch {
-    member = undefined;
+    return { failed: true, member: undefined };
   }
-  return member;
+}
+
+/** 沿原型链走到 `null` 的前一站：那是该对象的**内建原型根**。
+ *
+ *  普通对象是本 realm 的 `Object.prototype`，外来 realm 的对象是**那个 realm** 的
+ *  `Object.prototype`。默认成员的身份判定必须按后者算：`isRecord` 明确接受跨 realm 载荷，
+ *  而写死本 realm 那一份会让 `hasMethods(runInNewContext("({})"), ["toString"])` 判真——
+ *  普通对象于是冒充了服务接口，恰是这条守卫要挡的情形。沿链走而不是 `for..in` / `in`：
+ *  只需要「最后一站」，且不能碰中途任何一环的 getter。 */
+function prototypeRootOf(value: object): object | null {
+  let node = value;
+  try {
+    for (;;) {
+      // 用 `Reflect.getPrototypeOf` 而不是 `Object.getPrototypeOf`：前者在类型上就交回
+      // `object | null`（后者是 `any`），于是不必再自带一条「父节点既不是 object 也不是
+      // function」的防御判据——那条判据按规范不可达，只会变成一段永远走不到的分支。
+      const parent: object | null = Reflect.getPrototypeOf(node);
+      if (parent === null) {
+        return node;
+      }
+      node = parent;
+    }
+  } catch {
+    // 原型链上有抛错的 Proxy：拿不到根，交给调用方按「不是默认成员」继续判，不把异常抛穿。
+    // 用 `null` 而不是 `undefined` 表示「查无此项」：基线的 `consistent-return` 在
+    // `treatUndefinedAsUnspecified` 下把显式 undefined 当成「没返回值」，与成功路径的
+    // `object` 冲突；`null` 是明确的缺席值（与 config/oxlint.base.ts 的 attemptResolution 同一条口径）。
+    return null;
+  }
+}
+
+/** 该成员是不是「内建原型根上的默认实现」（普通对象上是 `Object.prototype.toString` 那一个）。
+ *
+ *  两处守卫共用这一份实现：`hasMethods` 与 `hasOptionalMethods` 逐字重复过同一段判定，
+ *  只修一处就会语义漂移（跨 realm 那条漏洞正是这么漏出来的）。 */
+function isPrototypeDefaultMember(root: object | null, method: string, member: unknown): boolean {
+  if (root === null) {
+    return false;
+  }
+  const read = readMemberOf(root, method);
+  return !read.failed && member === read.member;
+}
+
+/** 读取抛错时的共同结局：按「该成员取不到」处理（`fieldOf` 与 {@link hasMethods} 用）。 */
+function readMember(value: object, key: string): unknown {
+  return readMemberOf(value, key).member;
 }
 
 /**
@@ -76,10 +130,13 @@ function readMember(value: Record<string, unknown>, key: string): unknown {
  *
  * 空清单不证明任何能力，返回 `false`；只判断「是不是对象」请用 {@link isRecord}。
  *
- * `Object.prototype` 的默认成员不算服务实现：`hasMethods({}, ["toString"])` 若照单全收，
- * 一个普通对象就能冒充服务。判断是**身份**——解析到的函数正是 `Object.prototype` 上
- * 那一个才排除，所以类/中间原型上的真实实现（包括对原型成员的重写）照常可识别，
- * cordis 方法挂在原型上的读取不受影响。
+ * 原型根上的默认成员不算服务实现：`hasMethods({}, ["toString"])` 若照单全收，一个普通对象
+ * 就能冒充服务。判断是**身份**——解析到的函数正是**该对象自身原型链根**上的那一个才排除。
+ * 根按对象自己算而不是写死本 realm 的 `Object.prototype`：外来 realm 的 `({})` 上读到的是
+ * 那个 realm 的 `toString`，与本 realm 那份不是同一个引用，写死会让它冒充成功。所以类/中间
+ * 原型上的真实实现（包括对原型成员的重写）照常可识别，cordis 方法挂在原型上的读取不受影响。
+ *
+ * 两处守卫（本函数与 {@link hasOptionalMethods}）共用同一条私有实现。
  * @param value 待验证的服务候选（来自 `ctx.get(...)` 的 unknown）
  * @param methods 该服务必须读到的函数成员名
  * @returns 本次检查是否通过
@@ -88,13 +145,18 @@ export function hasMethods(value: unknown, methods: readonly string[]): boolean 
   if (!isRecord(value) || methods.length === 0) {
     return false;
   }
+  // 原型根对整份清单是同一个，循环外算一次：成员读取在热路径上，不必每个名字重走一遍链。
+  const root = prototypeRootOf(value);
   for (const method of methods) {
-    const member = readMember(value, method);
+    const read = readMemberOf(value, method);
+    if (read.failed) {
+      return false;
+    }
+    const { member } = read;
     if (typeof member !== "function") {
       return false;
     }
-    // Object.prototype 的成员都是自有属性（它的原型是 null），descriptor 的 value 位即成员本身。
-    if (member === Object.getOwnPropertyDescriptor(Object.prototype, method)?.value) {
+    if (isPrototypeDefaultMember(root, method, member)) {
       return false;
     }
   }
@@ -108,6 +170,10 @@ export function hasMethods(value: unknown, methods: readonly string[]): boolean 
  * 成员缺席。工作目录服务、`ctx.get("remote")` 这类「服务可能只装了一半」的读取面用这一版；
  * 缺席交给调用方的值守卫（`service.get?.(...)`）回落，而不是在守卫里判死。
  *
+ * 「读取抛错」不算缺席：那是坏掉的服务（撤销的 Proxy、抛错 getter），之后调用它必然
+ * 再抛一次，所以按判否处理。原型默认成员的排除与 {@link hasMethods} 共用同一条实现，
+ * 判据是「该对象自身原型链根上的同名成员」——跨 realm 的普通对象同样冒充不了。
+ *
  * 空清单仍返回 `false`：一份没有声明任何能力的清单不证明任何东西，与 `hasMethods` 同一条
  * 口径。`get` 这类名字不在 `Object.prototype` 上，原型成员排除对它们无影响；保留这一段是
  * 为了 `hasOptionalMethods({}, ["toString"])` 不被普通对象冒充。
@@ -119,13 +185,21 @@ export function hasOptionalMethods(value: unknown, methods: readonly string[]): 
   if (!isRecord(value) || methods.length === 0) {
     return false;
   }
+  const root = prototypeRootOf(value);
   for (const method of methods) {
-    const member = readMember(value, method);
+    const read = readMemberOf(value, method);
+    // 读取抛错不等于「这一位没装」：`{ get: undefined }` 是缺席，读一次就抛的服务连
+    // 问都问不了，调用方的 `service.get?.()` 随后必然再抛一次——按「能力不可用」判否，
+    // 让上游回落到 header.cwd 那条快照路径。
+    if (read.failed) {
+      return false;
+    }
+    const { member } = read;
     if (member !== undefined) {
       if (typeof member !== "function") {
         return false;
       }
-      if (member === Object.getOwnPropertyDescriptor(Object.prototype, method)?.value) {
+      if (isPrototypeDefaultMember(root, method, member)) {
         return false;
       }
     }

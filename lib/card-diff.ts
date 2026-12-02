@@ -15,16 +15,22 @@ type ValuePair = [left: unknown, right: unknown];
 type PairMemo = WeakMap<object, WeakSet<object>>;
 
 /**
- * 表单值域里的普通记录：JSON 对象与 null 原型对象。
+ * 表单值域里的普通记录：`Object.prototype` 派生或 null 原型的对象。
  *
  * Date、Map、Set、RegExp、包装原始值等内建对象不在这个域里——它们的内部槽不在
  * `Object.keys` 里，只按「自有键」比较会把内容不同的两个 Date/Map 静默判成相等。
  * 值域外的对象只承认同一引用（`Object.is` 已在前面处理），不同实例一律算改动。
+ *
+ * 判据用**原型**而不是 `Object.prototype.toString` 的结果：后者两个方向都会错。
+ * `toStringTag` 为 `"Object"` 的类实例会被当成记录逐键比较（与上面这条规则相反，
+ * 两个字段容器不同的实例会被静默判等），而自带 `<get Symbol.toStringTag>` 的普通
+ * JSON 记录（统一日志、序列化中间层很常见）会被踢出值域、退化成引用比较。
  * @param value - 待判定的对象
  * @returns 是否是普通记录
  */
 function isPlainRecord(value: object): boolean {
-  return Object.prototype.toString.call(value) === "[object Object]";
+  const proto: unknown = Reflect.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
 }
 
 /**

@@ -48,37 +48,45 @@ function isDescendantRelative(rel: string, pathApi: PathScopeApi): boolean {
 }
 
 /**
- * `candidate` 是否就是 `root` 或落在它之下。
+ * `target` 是否就是 `root` 或落在它之下。
  *
  * 判「是否上跳出根」必须比**路径组件边界**，不能只看 `rel.startsWith("..")`：
  * `relative()` 对根内名为 `..cache` 的目录返回 `..cache`，那个前缀判断会把它误判成
  * 「跑到根外面」——在删除防护里那是放行方向。空串表示同一路径；`..` 与 `..${sep}` 开头
  * 表示上跳；`isAbsolute(rel)` 覆盖 Windows 上跨盘符时 `relative` 交回绝对路径的形态。
- * @param root - 绝对目录
- * @param candidate - 待判的绝对路径
+ *
+ * 形参名刻意与 {@link isAncestorDirOf} 不同：两者都只吃两个字符串、都不抛错，而第二个实参
+ * 在这里是**后代**、在那里是**祖先**。早先两处都叫 `candidate`，调用方把实参写反会安静地
+ * 拿到一个「看起来合理」的布尔值——删除防护里那正好是放行方向。
+ * @param root - 绝对目录（外层）
+ * @param target - 待判的绝对路径（可能是根本身或其内）
  * @param pathApi - 平台路径实现
  * @returns 自身与所有后代为 true
  */
-export function isPathInside(root: string, candidate: string, pathApi: PathScopeApi): boolean {
-  const rel = pathApi.relative(root, candidate);
+export function isPathInside(root: string, target: string, pathApi: PathScopeApi): boolean {
+  const rel = pathApi.relative(root, target);
   return rel === "" || isDescendantRelative(rel, pathApi);
 }
 
 /**
- * `candidate` 是否为 `target` 的**祖先目录**（目标自身不算）。
+ * `ancestor` 是否为 `descendant` 的**祖先目录**（目标自身不算）。
  *
  * 「引用取证的作用域判据」与「项目根的回落取值」共用这条不变式：判定侧只认
  * 「检索起点是目标的祖先」，两处一旦不同源，就会出现「门禁教模型去搜的位置，门禁自己又不认」。
  *
- * 自身排除必须走 `relative` 的**空串**，不能走 `candidate !== target`：`/w` 与 `/w/`、
+ * 自身排除必须走 `relative` 的**空串**，不能走 `ancestor !== descendant`：`/w` 与 `/w/`、
  * Windows 上仅大小写不同的两个串是同一个路径，字符串不等会把它们判成严格祖先。
- * @param candidate - 候选祖先
- * @param target - 目标路径
+ * @param ancestor - 候选祖先（外层）
+ * @param descendant - 目标路径（可能是祖先本身或其内）
  * @param pathApi - 平台路径实现
  * @returns 候选是目标的严格祖先时为 true
  */
-export function isAncestorDirOf(candidate: string, target: string, pathApi: PathScopeApi): boolean {
-  return isDescendantRelative(pathApi.relative(candidate, target), pathApi);
+export function isAncestorDirOf(
+  ancestor: string,
+  descendant: string,
+  pathApi: PathScopeApi,
+): boolean {
+  return isDescendantRelative(pathApi.relative(ancestor, descendant), pathApi);
 }
 
 /** 绝对路径归一与根校验的两种方言。 */
@@ -149,38 +157,48 @@ function win32RootOf(input: string): string | undefined {
   return WIN32_DRIVE_ROOT.test(parsed) || WIN32_UNC_ROOT.test(parsed) ? parsed : undefined;
 }
 
+/**
+ * 段折叠：空段与 `.` 丢弃、`..` 出栈、栈空时抛越根。
+ *
+ * 两种方言只差「怎么切段」与「根怎么拼」，折叠规则必须只有一份：本模块的立身之点就是
+ * 「同一不变式只写一遍」，两份实现各自演化（例如只给 win32 补一条 Windows 特有的等价
+ * 拼写）就会出现方言间不一致。调用方已把根切掉，`segments` 只含根之下的部分。
+ * @param segments - 根之下的段序列
+ * @param input - 原始输入（只用于越根文案）
+ * @param messages - 越根文案
+ * @returns 折叠后的段；为空表示落在根上
+ */
+function foldSegments(
+  segments: readonly string[],
+  input: string,
+  messages: AbsolutePathMessages,
+): string[] {
+  const parts: string[] = [];
+  for (const segment of segments) {
+    if (segment === "..") {
+      if (parts.length === 0) {
+        throw new Error(messages.escapesRoot(input));
+      }
+      parts.pop();
+    } else if (segment !== "" && segment !== ".") {
+      parts.push(segment);
+    }
+  }
+  return parts;
+}
+
 function normalizeWin32Path(input: string, messages: AbsolutePathMessages): string {
   const canonical = stripWin32Extended(input);
   const root = win32RootOf(canonical);
   if (root === undefined) {
     throw new Error(messages.mustBeAbsolute(input));
   }
-  const parts: string[] = [];
-  for (const segment of canonical.slice(root.length).split("\\")) {
-    if (segment === "..") {
-      if (parts.length === 0) {
-        throw new Error(messages.escapesRoot(input));
-      }
-      parts.pop();
-    } else if (segment !== "" && segment !== ".") {
-      parts.push(segment);
-    }
-  }
+  const parts = foldSegments(canonical.slice(root.length).split("\\"), input, messages);
   return `${root}${parts.join("\\")}`;
 }
 
 function normalizePosixPath(input: string, messages: AbsolutePathMessages): string {
-  const parts: string[] = [];
-  for (const segment of input.split("/")) {
-    if (segment === "..") {
-      if (parts.length === 0) {
-        throw new Error(messages.escapesRoot(input));
-      }
-      parts.pop();
-    } else if (segment !== "" && segment !== ".") {
-      parts.push(segment);
-    }
-  }
+  const parts = foldSegments(input.split("/"), input, messages);
   return `/${parts.join("/")}`;
 }
 

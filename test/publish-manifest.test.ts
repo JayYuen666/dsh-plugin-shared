@@ -43,6 +43,8 @@ interface Manifest {
   readonly types?: string;
   readonly exports?: Record<string, unknown>;
   readonly files?: readonly string[];
+  /** false，或一份「有副作用的文件」清单；客户端 UMD 必须落在后者里。 */
+  readonly sideEffects?: boolean | readonly string[];
   readonly publishConfig?: Record<string, unknown>;
   readonly dependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
@@ -183,7 +185,9 @@ describe("发布形态", () => {
   it("files 覆盖全部入口目标（换个发布器也不会发出悬空入口）", async () => {
     const { manifest, shipped } = await readSurface();
     const targets = entryFiles(manifest);
+
     expect(targets.length, "入口面不该是空的").toBeGreaterThan(0);
+
     for (const target of targets) {
       expect(
         shipped.has(asRelative(target.file)),
@@ -202,9 +206,22 @@ describe("发布形态", () => {
 
   it("客户端行声明与 ./client 入口同源", async () => {
     const { manifest } = await readSurface();
+
     expect(manifest.dsh?.client?.platform).toBe("web");
     expect(manifest.exports?.["./client"]).toBeDefined();
     expect(manifest.exports?.["."]).toMatchObject({ default: "./dist/plugin.js" });
+  });
+
+  it("sideEffects 只把客户端 UMD 标成有副作用，其余产物照旧交给 tree shaking", async () => {
+    // dist/client.js 不是 ES 模块：顶层直接调 window.__ModuleLoader__.load(...)。包级
+    // `sideEffects: false` 会让打包器认为这个文件可以整份丢掉，而它一旦被丢，宿主模块表里
+    // 就没有这条客户端行，九个消费者的 require("@jayyuen66/dsh-plugin-shared/client") 全部
+    // 失去供应、设置卡整块不激活（"missed the module table"）。所以清单必须专指这一个文件。
+    const { manifest } = await readSurface();
+
+    expect(manifest.sideEffects, "客户端 UMD 必须被标成有副作用").toStrictEqual([
+      "./dist/client.js",
+    ]);
   });
 
   it("根入口的 types 与运行期同一个 barrel，声明真的带 name/apply", async () => {
@@ -212,14 +229,19 @@ describe("发布形态", () => {
     // dist/plugin.js（多 name/apply），两边是两份清单。现在由 tsc 从 lib/plugin.ts 产出
     // dist/types/plugin.d.ts，必须与运行期同源。
     const { manifest } = await readSurface();
+
     expect(manifest.types).toBe("./dist/types/plugin.d.ts");
     expect(manifest.exports?.["."]).toMatchObject({
       types: "./dist/types/plugin.d.ts",
       default: "./dist/plugin.js",
     });
+
     const declaration = await readFile(path.join(pkgDir, "dist", "types", "plugin.d.ts"), "utf8");
+
     expect(declaration).toMatch(/export \* from "\.\/index\.js"/u);
-    expect(declaration).toMatch(/export declare const name\b/u);
+    // name 改成从 package-name.ts 转发（单一真源）之后，声明产物是 re-export 形态而不是
+    // `export declare const name`；两者对 Loader 等价，断言的意图是「name 在这份声明里可见」。
+    expect(declaration).toMatch(/export (?:declare const name\b|\{ PACKAGE_NAME as name \})/u);
     expect(declaration).toMatch(/export declare function apply\b/u);
     // 不再有第二份根运行期产物：它没有 exports 指向，只会白占发布体积。
     expect(existsSync(path.join(pkgDir, "dist", "index.js"))).toBe(false);
@@ -236,7 +258,9 @@ describe("发布形态", () => {
     const exact = (manifest.files ?? []).filter(
       (entry) => !entry.includes("*") && entry.includes("."),
     );
+
     expect(exact.length, "本包的 files 里应当有精确文件名条目可供验证").toBeGreaterThan(0);
+
     for (const entry of exact) {
       // 一条断言同时钉住 kind 与 file：精确形态必须携带完整文件名。这是旧实现唯一失效的
       // 那一位，而上面那道「入口覆盖」断言对它毫无反应。
@@ -260,7 +284,9 @@ describe("发布形态", () => {
     const artifacts = [...shipped].filter(
       (file) => file.endsWith(".js") || file.endsWith(".d.ts") || file.endsWith(".json"),
     );
+
     expect(artifacts.length, "至少要扫到产物文件").toBeGreaterThan(0);
+
     const texts = await Promise.all(
       artifacts.map(async (file) => ({
         file,
@@ -290,7 +316,9 @@ describe("发布形态", () => {
       existsSync(path.join(pkgDir, name)),
     );
     const sources = [...libSources, ...configSources, ...docs];
+
     expect(sources.length, "至少要扫到源码文件").toBeGreaterThan(0);
+
     const texts = await Promise.all(
       sources.map(async (file) => ({
         file,
@@ -326,6 +354,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const leaked = Object.keys(manifest.dependencies ?? {}).filter(
       (name) => name.startsWith("@deepseek-ai/") && !PURE_HOST_DEPENDENCIES.has(name),
     );
+
     expect(leaked, "这些宿主包会随消费方装进 profile，产生第二份实例").toStrictEqual([]);
   });
 
@@ -336,8 +365,11 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     // 别的检查都看不见：类型、构建、用例、exports 一致性全部通过。
     const { manifest } = await readSurface();
     const peers = Object.keys(manifest.peerDependencies ?? {});
+
     expect(peers.length, "至少要有一条 peer 才有可检查的对象").toBeGreaterThan(0);
+
     const silent = peers.filter((name) => manifest.peerDependenciesMeta?.[name] === undefined);
+
     expect(silent, "这些 peer 没写 optional，会被消费方的安装器读成硬要求").toStrictEqual([]);
   });
 
@@ -348,6 +380,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     // alpha.3 把宿主包从 `dsh-tool-executor-ptc` 改名为 `dsh-tool-registry-ptc`；旧包在
     // registry 上停在 alpha.2，新包自 alpha.3 起发布。
     const { manifest } = await readSurface();
+
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "PTC 包的 peer 窗口应与宿主族同一条",
@@ -378,7 +411,9 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const dshDev = Object.entries(manifest.devDependencies ?? {}).filter(([name]) =>
       name.startsWith(DSH_FAMILY_PREFIX),
     );
+
     expect(dshDev.length, "至少要锁定一个 dsh-* 开发依赖").toBeGreaterThan(0);
+
     for (const [name, range] of dshDev) {
       expect(range, `${name} 必须是精确版本，实际 ${range}`).toMatch(
         /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/u,
@@ -394,6 +429,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const versions = Object.entries(manifest.devDependencies ?? {})
       .filter(([name]) => name.startsWith(DSH_FAMILY_PREFIX))
       .map(([, range]) => range);
+
     expect(versions.length, "至少要有一个 dsh-* 开发依赖").toBeGreaterThan(0);
     expect(
       new Set(versions).size,
@@ -408,14 +444,19 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     // 那就让它与真正起作用的那一条写成同一个范围，两处规则说的才是同一件事。
     const { manifest } = await readSurface();
     const bare = manifest.peerDependencies?.["@deepseek-ai/dsh"];
+
     expect(bare, "裸 dsh 的 peer 缺失：支持窗口就失去基准了").toMatch(/^\^/u);
+
     const family = Object.entries(manifest.peerDependencies ?? {}).filter(([name]) =>
       name.startsWith(DSH_FAMILY_PREFIX),
     );
+
     expect(family.length, "至少要有一条 dsh-* peer").toBeGreaterThan(0);
+
     for (const [name, range] of family) {
       expect(range, `${name} 的 peer 范围与裸 dsh 不是同一条`).toBe(bare);
     }
+
     expect(manifest.engines?.["dsh"], "engines.dsh 与 peer 范围必须说同一个窗口").toBe(bare);
   });
 
@@ -426,6 +467,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     // 做承诺，`skipLibCheck` 与类型检查都看不见这种漂移。react-dom 与 react 同一条
     // 「./client 值导入 ⇒ peer」的规则：card-ui 的省略格浮层经 createPortal 值导入它。
     const { manifest } = await readSurface();
+
     expect(manifest.peerDependencies?.["react"], "react peer 必须跟宿主客户端运行时同线").toBe(
       "^19.3.1",
     );
@@ -446,6 +488,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     // 单线 alpha 决策之后，cordis 由 `FAMILY_TARGETS` 逐枚给值、peer 走窗口规则；
     // 旧 rc 线的并集不再保留，否则对外窗口与安装器各说一套。
     const { manifest } = await readSurface();
+
     expect(manifest.peerDependencies?.["@deepseek-ai/cordis"], "cordis 的 peer 范围丢了窗口").toBe(
       "^4.2.0-alpha.2",
     );
@@ -465,6 +508,7 @@ describe("模块与 exports 的一致性（新增/改名模块时的静默失败
     // 把某个模块又悄悄加回 manifest、或把 build-* 一起删掉。
     const { manifest } = await readSurface();
     const exports = manifest.exports ?? {};
+
     expect(exports).toHaveProperty("./tool");
     expect(exports).toHaveProperty("./client");
     expect(exports).toHaveProperty("./internal/tool/*");
@@ -483,6 +527,7 @@ describe("模块与 exports 的一致性（新增/改名模块时的静默失败
     const libSubpaths = Object.keys(exports)
       .filter((key) => key.startsWith("./lib/"))
       .toSorted();
+
     expect(libSubpaths).toStrictEqual(BUILD_LIB_MODULES.map((name) => `./lib/${name}`).toSorted());
   });
 
@@ -509,6 +554,7 @@ describe("模块与 exports 的一致性（新增/改名模块时的静默失败
     const { manifest } = await readSurface();
     const barrel = await readFile(path.join(pkgDir, "lib", "index.ts"), "utf8");
     const subpath = "./lib/canonicalize-region-paths";
+
     expect(manifest.exports).toHaveProperty(subpath);
     // 不在 barrel：进了根 barrel 的导入名单，每个运行期消费方都要为它多一次导入。
     expect(barrel).not.toContain("canonicalize");
@@ -529,6 +575,7 @@ describe("版本与变更记录", () => {
     if (top === undefined) {
       throw new Error("CHANGELOG.md 里没有任何版本标题");
     }
+
     expect(top, "CHANGELOG 顶部版本必须与 package.json 的 version 一致").toBe(manifest.version);
   });
 });

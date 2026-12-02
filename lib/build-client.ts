@@ -38,8 +38,15 @@ export const REACT_RUNTIME_MODULES: readonly string[] = [
 /** 注释行里 pnpm store 段的匹配锚：行首、可选 region 前缀、任意相对段、store 层。 */
 const STORE_PATH_COMMENT =
   /^\/\/(?:#region | )?(?:\.\.?\/)*node_modules\/\.pnpm\/[^/]+\/node_modules\//u;
-/** 兜底检查只认这个子串，与注释行形态无关。 */
-const STORE_PATH_LEFTOVER = /node_modules\/\.pnpm\//u;
+/**
+ * 兜底检查只认这个子串，与注释行形态无关。
+ *
+ * 分隔符两支都要认：归一化（`\\` → `/`）只发生在**命中注释行主正则**的行上，而兜底存在的
+ * 全部理由就是「主正则可能一处都不命中」。只认正斜杠时，Windows 上如果 rolldown 换了行形态，
+ * 主正则漏掉、兜底也跟着漏掉，`node_modules\.pnpm\…` 会原样发布出去且构建 exit 0——
+ * 两条判据共享同一个形状假设，就等于只有一条。
+ */
+const STORE_PATH_LEFTOVER = /node_modules[\\/]\.pnpm[\\/]/u;
 /** npm 允许的包名字符集（含 scope）。 */
 const NPM_PACKAGE_NAME = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/u;
 
@@ -389,7 +396,11 @@ function chunkSpecsOf(chunks: readonly ClientChunkSpec[]): ReadonlyMap<string, C
           "运行时表现是 require.async 悬挂或失败，构建期看不出来。",
       );
     }
-    if (spec.fileName === "client.node.js" || spec.fileName.startsWith("client.node.")) {
+    // 大小写不敏感地比：上面的 CLIENT_CHUNK_FILE 带 i 标志，`CLIENT.NODE.CHARTS.JS` 能过文件名
+    // 那道规则，而宿主侧的同名正则**不带** i 标志，落盘后在 macOS/Windows 这类大小写不敏感的
+    // 文件系统上正好变成宿主明确不提供的形态。保留名判据只看前缀：`client.node.js` 本身就以
+    // `client.node.` 开头，多写一个等值分支既冗余又让人误以为两种情形处理不同。
+    if (spec.fileName.toLowerCase().startsWith("client.node.")) {
       throw new Error(
         `chunk 产物名 ${JSON.stringify(spec.fileName)} 撞上 Node 客户端入口的保留名：` +
           "宿主不会把 client.node.* 当作浏览器工厂脚本提供。",
@@ -408,7 +419,8 @@ function chunkSpecsOf(chunks: readonly ClientChunkSpec[]): ReadonlyMap<string, C
  *
  * 只接受本包已声明、且形如 `./client.<name>.js` 的说明符：宿主按这串字在模块表里找
  * 同包 chunk，写成裸名、绝对路径或没构建的文件都会在加载期 miss。自指与重复声明
- * 同样是构建期错误——前者是环，后者只是噪音。
+ * 同样是构建期错误——前者是长度为 1 的环（长度 ≥ 2 的环由
+ * {@link assertNoDependencyCycles} 在全量 deps 拿齐之后统一判），后者只是噪音。
  * @param owner - 产物文件名（入口固定 `client.js`）
  * @param deps - 调用方声明的依赖说明符
  * @param chunkFiles - 本包声明的 chunk 产物名
@@ -447,6 +459,24 @@ function chunkDepsOf(
 }
 
 /**
+ * 把文本编成可安全嵌入 JavaScript 源码的字符串字面量。
+ *
+ * `JSON.stringify` 负责引号、反斜杠与控制字符；这里再转义 `<`、`>` 与两个行分隔符：
+ * 产物一旦被内联进 HTML，`</script>` 会提前闭合脚本块，而 U+2028/U+2029 在旧引擎里
+ * 不能出现在字符串字面量中。转义在运行期还原成原字符，取值不变；反斜杠与 `/` 不再
+ * 二次处理——前者已由 JSON.stringify 转义，后者只有和 `<` 连用才危险。
+ * @param value - 要嵌入源码的文本
+ * @returns 带引号的 JS 字符串字面量
+ */
+export function jsStringLiteral(value: string): string {
+  return JSON.stringify(value)
+    .replaceAll("<", String.raw`\u003C`)
+    .replaceAll(">", String.raw`\u003E`)
+    .replaceAll("\u2028", String.raw`\u2028`)
+    .replaceAll("\u2029", String.raw`\u2029`);
+}
+
+/**
  * 把一份 chunk 正文包进 ModuleLoader 外壳。入口与 chunk 的差别是 chunk 多一个 `chunk:` 位；
  * 声明了同步依赖的产物多一个 `deps:` 位，宿主在运行 factory 前先注册这些 chunk。
  * @param pkgName - 包名（模块表键）
@@ -463,16 +493,22 @@ function wrapClientArtifact(
   deps: readonly string[],
   stylesheets: Readonly<Record<string, ClientStylesheetDescriptor>> | undefined,
 ): string {
+  // 静态键 `"path": …` 在对象字面量里遇到 `__proto__` 是**设原型**而不是新增自有属性：
+  // 该样式会静默消失，且把样式表原型指向一份样式描述（原型链污染面）。计算键 `[expr]:`
+  // 走的是普通自有属性语义，与宿主 Object.entries 的读法一致。
   const sheets = Object.entries(stylesheets ?? {}).map(
     ([sheetPath, sheet]) =>
-      `${JSON.stringify(sheetPath)}: { text: () => ${JSON.stringify(sheet.text())} }`,
+      `[${jsStringLiteral(sheetPath)}]: { text: () => ${jsStringLiteral(sheet.text())} }`,
   );
-  // JSON.stringify 负责转义：id 是拼进源码的字面量，手写引号在包名含引号/反斜杠时
-  // 会让整个产物语法错误。
+  // jsStringLiteral 负责转义：id / chunk / deps 都是拼进源码的字面量，手写引号在
+  // 包名或 chunk 名含引号/反斜杠时会让整个产物语法错误；< / > 与 U+2028/2029 还要
+  // 挡住内联 HTML 的提前闭合。
   const registration = [
-    `  id: ${JSON.stringify(pkgName)},`,
-    ...(chunkFile === undefined ? [] : [`  chunk: ${JSON.stringify(chunkFile)},`]),
-    ...(deps.length === 0 ? [] : [`  deps: ${JSON.stringify(deps)},`]),
+    `  id: ${jsStringLiteral(pkgName)},`,
+    ...(chunkFile === undefined ? [] : [`  chunk: ${jsStringLiteral(chunkFile)},`]),
+    ...(deps.length === 0
+      ? []
+      : [`  deps: [${deps.map((dep) => jsStringLiteral(dep)).join(",")}],`]),
     ...(sheets.length === 0 ? [] : [`  meta: () => ({ stylesheets: { ${sheets.join(", ")} } }),`]),
     "  factory: (require) => {",
     // 'use strict' 必须在指令序言里：外壳 的两条声明排在 chunk 之前，chunk 自带的
@@ -586,6 +622,16 @@ function assertNoDynamicRequire(fileName: string, facts: RequireCallFacts): void
         '改成字面写法 require.async("./client.<name>.js")，并确认该产物已在 chunks 里声明。',
     );
   }
+  // 属性名不是字面量：无法证明它是 chunk 加载器，也无法证明它不是。
+  // 不拒绝的话，`require[k]("./x.js")` 会从三条 require 判据里同时消失（既不算静态，也不算
+  // async），产物引用未声明的 chunk 照样全绿——正是这套判据存在的理由。
+  if (facts.dynamicPropertyCalls > 0) {
+    throw new Error(
+      `产物 ${fileName} 里有 ${facts.dynamicPropertyCalls} 处 require[<非字面量>](...)：属性名要到运行时才能算出来，` +
+        "构建期无法判断它是 require.async（chunk 加载器）还是一般的成员调用。改成字面属性名：" +
+        'require.async("./client.<name>.js")。',
+    );
+  }
 }
 
 /**
@@ -649,6 +695,52 @@ function assertChunkReferences(
           "而构建、类型检查与打包三步都不会报错。",
       );
     }
+  }
+}
+
+/**
+ * 产物依赖图必须无环（长度 ≥ 2 的环）。
+ *
+ * {@link chunkDepsOf} 只挡得住自指（长度 1 的环）：A→B 与 B→A 这种二元环能从声明校验里
+ * 全身而过，而宿主是在运行某个 chunk 的 factory **之前**才注册它声明的 deps，所以注册 B 时
+ * A 还没注册，B 里那条同步 `require("./client.a.js")` 在加载期 miss——构建、类型检查与
+ * 打包三步全绿，运行时整张卡片不渲染。更长的环同理：DFS 一路走到 onPath 上的节点就报。
+ *
+ * 报错要能直接定位：打印从环上第一个节点走回自己的完整环路，而不是只给两个文件名。
+ * @param depsOf - 产物名到它声明依赖的映射（说明符已归一成产物名）
+ */
+function assertNoDependencyCycles(depsOf: ReadonlyMap<string, readonly string[]>): void {
+  const done = new Set<string>();
+  const onPath: string[] = [];
+  /** 深度优先走一条链；命中 onPath 上的节点即报环。 */
+  const visit = (current: string): void => {
+    if (done.has(current)) {
+      return;
+    }
+    const seenAt = onPath.indexOf(current);
+    if (seenAt !== -1) {
+      const cycle = [...onPath.slice(seenAt), current];
+      throw new Error(
+        `产物依赖图成环：${cycle.join(" → ")}。` +
+          "宿主在运行某个 chunk 的 factory 之前才注册它声明的 deps，环上的那条同步 require 一定" +
+          "在加载期 miss（构建全绿、运行时整张卡片不渲染）。去掉其中一条 deps 声明，或把共享部分" +
+          "提到一个共同的被依赖产物里。",
+      );
+    }
+    onPath.push(current);
+    // 依赖必然是本图的键：`chunkDepsOf` 只放行 `./client.<name>.js` 且必须在 chunks 里声明过，
+    // 而这张图的键就是「入口 + 全部 chunk」。`?? []` 只收窄类型，不是一条能走到的分支。
+    /* v8 ignore next -- 见上：每个 dep 都是本图的键 */
+    for (const dep of depsOf.get(current) ?? []) {
+      visit(dep);
+    }
+    onPath.pop();
+    done.add(current);
+  };
+  // 每份产物都当一次起点：只在入口可达的那半边图上走，会漏掉「入口不直接引用、
+  // 但两个 chunk 互相声明」的环。
+  for (const fileName of depsOf.keys()) {
+    visit(fileName);
   }
 }
 
@@ -723,12 +815,15 @@ async function buildArtifact(
     body: compiled.body,
     readSource: (relative) => readSourceFile(path.join(options.root, relative)),
   });
+  // 样式只挂在**入口**的 meta 上：宿主的 DocumentStyles 按 ownerId 分组收集样式，同一个
+  // 包的所有 record（入口 + chunk）共享 ownerId，入口那一份就够；逐份内联等于把同一批 CSS
+  // 文本在 N+1 份产物里各存一份（rtk 实测每份 53997 字符），包体积随 chunk 数线性放大。
   const shell = wrapClientArtifact(
     pkgName,
     compiled.body,
     plan.fileName === CLIENT_ENTRY_FILE ? undefined : plan.fileName,
     plan.deps,
-    options.stylesheets,
+    plan.fileName === CLIENT_ENTRY_FILE ? options.stylesheets : undefined,
   );
   return {
     artifact: { fileName: plan.fileName, text: [options.header, shell].join("\n") },
@@ -846,6 +941,11 @@ export async function buildClientArtifacts(
   }
   // 「声明了没人引用」跨产物判：入口不必自己引用每个 chunk，别的 chunk 也可以引用它。
   assertEveryChunkReferenced(referenced, chunkFiles);
+  // 环判据要拿全量 deps，所以放在逐份校验之后、所有声明都已成型的位置。
+  // 说明符到产物名的归一不必再判前缀：`chunkDepsOf` 已经把每一条都验成 `./client.<name>.js`。
+  assertNoDependencyCycles(
+    new Map(plans.map((plan) => [plan.fileName, plan.deps.map((dep) => dep.slice(2))])),
+  );
   return built.map(({ artifact }) => artifact);
 }
 

@@ -29,7 +29,7 @@ permissions:
 # env 里写这枚字面值；唯一例外是 dsh-lesson-loop，它的 package.json 自带 packageManager，由
 # pnpm/action-setup 自己读，再写 env 就成了两份唯一来源。
 env:
-  PNPM_VERSION: 12.23.0
+  PNPM_VERSION: 12.25.1
 jobs:
   gate:
     name: gate (${{ matrix.os }}, node ${{ matrix.node }})
@@ -38,7 +38,9 @@ jobs:
       # 默认的快速失败会把它压成一个布尔值。
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15]
+        # CI 只跑 Node 24.22.3 一档；macOS 固定 macos-15：macos-latest 已迁到
+        # macOS 26 arm64，新镜像池排队严重；GitHub 也建议用具体版本避免 latest 迁移。
         node: [24.22.3]
     runs-on: ${{ matrix.os }}
     # 官方对单 job 的上限是 6 小时，那是「系统允许」不是「应该允许」。不设这一行，
@@ -59,7 +61,7 @@ jobs:
           version: ${{ env.PNPM_VERSION }}
       # registry-url 留空：本仓 CI 不发布，装依赖走包自己的 .npmrc（@jayyuen66 指向公共 npm）。
       # 配上 registry-url 会让 setup-node 生成一份用户级 .npmrc，把 CI 的解析规则改成和开发者不一样。
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
@@ -89,17 +91,28 @@ jobs:
       - name: 断言门禁真跑出测试
         shell: bash
         run: |
-          if ! grep -q "Test Files" "$RUNNER_TEMP/gate.log"; then
-            echo "::error::门禁日志里没有 vitest 测试汇总行——判定步骤可能没有真跑"
+          # 判据不落在面向人的汇总行（`Test Files`）上：那行会因 reporter 换成 json/junit 而消失，
+          # 也会因日志里任何一处出现同名字样而假阳。改为读 vitest 自己产出的覆盖率汇总，
+          # 与上传的 artifact 是同一份文件；它由 config/vitest.base.ts 的 reporter 固定产出。
+          summary=coverage/coverage-summary.json
+          if [ ! -f "$summary" ]; then
+            echo "::error::没有 $summary——测试阶段没有真跑出覆盖率报告"
+            exit 1
+          fi
+          total=$(node -p "require('./' + process.argv[1]).total.statements.total" "$summary")
+          # 0 条语句＝一份源码都没被统计（覆盖率 include 配空、或 vitest 根本没跑起来），
+          # 那四项 100% 会照常通过，正是本步要拦的形态。
+          if [ "$total" -lt 1 ]; then
+            echo "::error::覆盖率统计到 $total 条语句——门禁没有量到任何源码"
             exit 1
           fi
       # 门禁不该改写仓库内容。只在 ubuntu 格判：win32 上 core.autocrlf 会让检出本身带上
       # CRLF，那与门禁无关。
       # 覆盖率只在一次运行的日志里滚一遍就没了，翻起来费劲。落成产物之后，
       # 「这次为什么掉了」可以直接把报告下下来看，而不必重跑一次。
-      # 只收 ubuntu 的 node 24.22.3 那一格：其余格各传一份只会得到同样的报告。
+      # 只收 ubuntu 那一格：其余格各传一份只会得到同样的报告。
       - name: 上传覆盖率报告
-        if: always() && matrix.os == 'ubuntu-latest' && matrix.node == '24.22.3'
+        if: always() && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
@@ -156,18 +169,69 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.22.3
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # 探针里要用到的三个工具链版本只有一处真源：pnpm-workspace.yaml 的 catalog。早先它们
+      # 在 workflow 里写成字面值，与 catalog 是两份独立事实——catalog 抬版后探针仍拿旧编译器
+      # 跑，探测结论与仓内真实构建行为会静默分岔。这里当场读出来写进 GITHUB_ENV，后面的
+      # npm 侧与 pnpm 侧两档都用同一组值。读不到（键改名/段落形态变了）直接判红，不静默降级。
+      - name: 读取工具链版本（单一真源：pnpm-workspace.yaml 的 catalog）
+        run: |
+          set -euo pipefail
+          node --input-type=module -e '
+          import { readFileSync, appendFileSync } from "node:fs";
+          const text = readFileSync("pnpm-workspace.yaml", "utf8").split(/\r?\n/u);
+          const start = text.findIndex((line) => /^catalog:\s*$/u.test(line));
+          if (start < 0) throw new Error("pnpm-workspace.yaml 里没有顶层 catalog: 段");
+          let end = text.length;
+          for (let i = start + 1; i < text.length; i += 1) {
+            if (/^\S/u.test(text[i])) { end = i; break; }
+          }
+          const entries = new Map();
+          for (const line of text.slice(start + 1, end)) {
+            const m = /^\s{2}"?(?<key>[^":]+)"?:\s*(?<value>\S+)\s*$/u.exec(line);
+            if (m?.["groups"]?.["key"] !== undefined) entries.set(m.groups.key, m.groups.value);
+          }
+          const wanted = [
+            ["TYPESCRIPT_VERSION", "typescript"],
+            ["TYPES_NODE_VERSION", "@types/node"],
+            ["TYPES_REACT_VERSION", "@types/react"],
+          ];
+          const missing = wanted.filter(([, name]) => entries.get(name) === undefined).map(([, name]) => name);
+          if (missing.length > 0) throw new Error("catalog 里缺这几个键：" + missing.join(", "));
+          appendFileSync(process.env.GITHUB_ENV, wanted.map(([env, name]) => env + "=" + entries.get(name)).join("\n") + "\n");
+          console.log(wanted.map(([env]) => env).join(", "), "已从 catalog 读出");
+          '
       - run: pnpm run build
       - name: 两个发布器各打一次包
         run: |
           set -euo pipefail
           mkdir -p /tmp/pkg/npm /tmp/pkg/pnpm
+          # 两侧必须同一模式：pnpm 侧早先不带 --ignore-scripts，会跑 prepare → 整份 dist 重建，
+          # 于是两枚 tarball 的字节取决于「打包前那次 build 是否最新」这一隐含前提，两道探针
+          # 可能互相矛盾（一道测新构建、一道测旧构建）。dist 已在上一步 `pnpm run build` 建好，
+          # 这里两侧都跳过生命周期脚本，测的才是同一份字节。
           npm pack --pack-destination /tmp/pkg/npm --ignore-scripts
-          pnpm pack --pack-destination /tmp/pkg/pnpm
+          pnpm pack --pack-destination /tmp/pkg/pnpm --ignore-scripts
+          # 断言两枚 tarball 的文件清单逐行相同：两个发布器对 files / npmignore / 目录递归的
+          # 处理若有分岔，发布（走 pnpm）与被测（npm 侧探针）就不是同一份产物。
+          npm_tgz="$(find /tmp/pkg/npm -name '*.tgz' -print -quit)"
+          pnpm_tgz="$(find /tmp/pkg/pnpm -name '*.tgz' -print -quit)"
+          for tgz in "$npm_tgz" "$pnpm_tgz"; do
+            if [ -z "$tgz" ] || [ ! -f "$tgz" ]; then
+              echo "::error::打包没有产出 tarball（$tgz）——不要把它伪装成后面的说明符解析失败"
+              exit 1
+            fi
+          done
+          tar -tzf "$npm_tgz" | sort > /tmp/pkg/npm.list
+          tar -tzf "$pnpm_tgz" | sort > /tmp/pkg/pnpm.list
+          if ! diff -u /tmp/pkg/npm.list /tmp/pkg/pnpm.list; then
+            echo "::error::npm 与 pnpm 打出的 tarball 文件清单不一致——发布（pnpm）与被测（npm）不是同一份产物"
+            exit 1
+          fi
       # 交给 attest job。PR 的产物不签来源证明，传上去只是多一份没人认领的字节。
       - name: 留存 tarball 供 attest 使用
         if: github.event_name != 'pull_request'
@@ -201,7 +265,22 @@ jobs:
           # lockfile 解析里进来，binding 就落进树里（npm/cli#4828 的应对保留）。范围读自装进来的
           # 那份 vite，不在这里抄一份版本。本机实测两个方向：先造出缺席态（--omit=optional）时
           # `./config/vitest.base` 报的正是同一行错误；提成直接依赖后 binding 落进树里，该子路径装载通过。
-          rolldown_range=$(node -p "require('./node_modules/vite/package.json').dependencies.rolldown")
+          # 读取源可能漂移：vite 把 rolldown 挪成 peer/optional、或字段改名时，`node -p` 会静默
+          # 打印 `undefined`，随后拼成 `rolldown@undefined` 喂给探针，报出来的是 npm 的说明符
+          # 解析失败，方向完全指错。这里先把「读到的是不是一条范围」判掉。
+          read_range() {
+            # $1 = 说明符（供报错），$2 = node -p 表达式；空值/undefined/null 一律当场判死。
+            local value
+            value=$(node -p "$2")
+            case "$value" in
+              ""|"undefined"|"null")
+                echo "::error::读取 $1 的范围时拿到 '$value'——上游字段可能改名/改形态，先修读取源"
+                exit 1
+                ;;
+            esac
+            printf '%s' "$value"
+          }
+          rolldown_range=$(read_range "vite/dependencies.rolldown" "require('./node_modules/vite/package.json').dependencies.rolldown")
           # `./client` 是客户端子路径，产物的顶层静态 import `react`；react 是 optional peer，
           # npm 不会自动装。探针按消费者实际提供的宿主运行时装上它，否则这一条子路径会以
           # ERR_MODULE_NOT_FOUND 误报，看起来像发布产物缺入口。
@@ -224,7 +303,7 @@ jobs:
           # binding 取不到就在这一步报，别让它伪装成下一刀的入口缺陷。
           node -e "import('rolldown').then(function(){console.log('rolldown binding 可用')},function(e){console.error(e);process.exit(1)})"
           node --input-type=module -e '
-          import { readFileSync } from "node:fs";
+          import { existsSync, readFileSync } from "node:fs";
           const NAME = "@jayyuen66/dsh-plugin-shared";
           // 名单取自装进来的那份产物自己的 exports，不在这里再抄一份：抄来的清单与发布产物是
           // 两个真相，增删这些产物时工作流会静默落后，探测脚本就再也看不见漏项。
@@ -280,6 +359,27 @@ jobs:
             }
             wildcardModules = modules.length;
           }
+          // 非 default 条件（node / import / browser）的产物必须真在包里：上面所有装载都只跟着
+          // `default` 走，而 `./client` 与 `./tool` 的 browser/node 分支指向另外两枚产物
+          // （dist/client.js 的 UMD、dist/tool-browser.js）。它们缺失时上面每一档探针都照绿，
+          // 而浏览器侧真正被消费的就是那两枚。这里按 exports 里声明的每个字符串目标做存在性核对。
+          const missing = [];
+          let targets = 0;
+          for (const [key, spec] of Object.entries(manifest.exports)) {
+            if (key === "." || key === "./package.json" || key.includes("*")) continue;
+            const branches = typeof spec === "string" ? { default: spec } : spec;
+            if (branches === null || typeof branches !== "object") continue;
+            for (const [condition, target] of Object.entries(branches)) {
+              if (typeof target !== "string") continue;
+              targets += 1;
+              if (!existsSync("node_modules/" + NAME + target.replace(/^\.\//u, "/"))) {
+                missing.push(key + " [" + condition + "] -> " + target);
+              }
+            }
+          }
+          if (targets === 0) throw new Error("exports 里没有可核对的条件目标：这一档探针等于没跑");
+          if (missing.length > 0) throw new Error("下列 exports 条件目标不在包里：\n" + missing.join("\n"));
+          console.log("条件目标存在性：", targets, "条全部在包里");
           const root = await import(NAME);
           // 根入口与其它子路径同级断言：dist/types/plugin.d.ts 由 tsc 按 lib/plugin.ts 产出，
           // 与运行期 dist/plugin.js 指向同一个 barrel；facets、lib/index.ts 与 package.json
@@ -298,7 +398,11 @@ jobs:
           # `./client` 的 .d.ts 引 `react` 类型；react 包不自带 .d.ts，类型声明要另装
           # @types/react，否则 surface.ts 会对这份声明报 TS2307。oxlint / vitest 与本步的
           # tsc 判据一并写进 package.json：本步不隐含「必须在逐子路径步之后跑」的前提。
-          node "$GITHUB_WORKSPACE/probe-install.mjs" "typescript@7.0.2" "@types/node@26.6.11" "@types/react@19.3.0" \
+          # 三个版本来自上一步写进环境的 catalog 现量（单一真源），不在这一步再抄一份字面值。
+          node "$GITHUB_WORKSPACE/probe-install.mjs" \
+            "typescript@${TYPESCRIPT_VERSION}" \
+            "@types/node@${TYPES_NODE_VERSION}" \
+            "@types/react@${TYPES_REACT_VERSION}" \
             oxlint vitest
           # 只承载类型的 peer 必须按当场读到的清单装齐再判：本包把八个这样的 @deepseek-ai/* 声明为
           # optional peer，npm 于是不装它们，而 dist/**/*.d.ts 直接引它们的类型 ⇒ 裸装下 ① 收到
@@ -397,9 +501,36 @@ jobs:
           # ① 本包自己的声明文件不得再有 TS2307（未声明的类型依赖）。这里必须 skipLibCheck=false：
           #    只有关掉它，tsc 才会走进去看本包 .d.ts 内部那条 import。program 里同时放 surface.ts
           #    （上面按 exports 当场读出来生成的全部 .js 产物）——只判 consumer.ts 引到的那几份会漏掉其余产物。
+          # 判据是「解析不到某个导入」(TS2307)，不是「输出里出现本包名字」：后者对包名子串双向失真——
+          # 本包 .d.ts 里真正的 TS2304/TS2322、tsc 自身的 TS5023「未知编译选项」、以及 surface.ts
+          # 自己的类型错误，只要诊断文本里带上了安装路径就会命中，报的却不是要判的那件事；反过来，
+          # tsc 因参数/配置错误当场中止且输出不含该串时，这一支会静默变绿，而 surface.ts 一个文件都没被检查。
           consumer_out=$(./node_modules/.bin/tsc "${base[@]}" --skipLibCheck false consumer.ts surface.ts 2>&1) || true
-          if printf '%s\n' "$consumer_out" | grep -q 'dsh-plugin-shared'; then
-            echo "本包声明文件仍有未解析的类型依赖"; exit 1
+          # 只判本包与两份探针文件的诊断：skipLibCheck=false 会连依赖包的 .d.ts 一起看，
+          # 上游包自己的缺件（例如 dsh-llm 的 .d.ts 引了只写在它 devDependencies 里的包）
+          # 不是本包的契约；那类诊断单独告警，不能把发布门禁判红。
+          pkg_prefix='node_modules/@jayyuen66/dsh-plugin-shared/'
+          if printf '%s\n' "$consumer_out" | grep -qE "^${pkg_prefix}.*error TS2307"; then
+            printf '%s\n' "$consumer_out"
+            echo "本包声明文件仍有 TS2307：某条类型依赖没被声明或没装进来"; exit 1
+          fi
+          if printf '%s\n' "$consumer_out" | grep -qE "^(node_modules/@jayyuen66/dsh-plugin-shared/|consumer\.ts|surface\.ts).*error TS"; then
+            printf '%s\n' "$consumer_out"
+            echo "本包或探针文件仍有类型诊断：这一档判据不成立，先修诊断本身"; exit 1
+          fi
+          # tsc 自身的参数/配置错误不带文件路径（例如 TS5023）；不判红就会静默空过。
+          if printf '%s\n' "$consumer_out" | grep -qE '^error TS[0-9]+'; then
+            printf '%s\n' "$consumer_out"
+            echo "tsc 自身报了配置/参数错误：这一档没有真跑"; exit 1
+          fi
+          third_party=$(printf '%s\n' "$consumer_out" | grep 'error TS' | grep -vE "^(node_modules/@jayyuen66/dsh-plugin-shared/|consumer\.ts|surface\.ts).*error TS" | grep -vE '^error TS[0-9]+' || true)
+          if [ -n "$third_party" ]; then
+            printf '%s\n' "$third_party"
+            echo "::warning::第三方声明文件有类型诊断，不计入本包判据（本包 .d.ts 与探针文件仍判红）"
+          fi
+          # 判据生效证据：surface.ts 必须真有内容（它由 exports 现量生成，空即清单漂了/扫描面空了）。
+          if [ ! -s surface.ts ]; then
+            echo "surface.ts 是空的——类型面扫描一个产物都没覆盖到"; exit 1
           fi
           # ② 退化探测：公共类型若因未声明的依赖退化成 any，非法入参就拦不住了。
           #    这道是 skipLibCheck **true**（布尔开关不带值即 true）——与 ① **不同档**，
@@ -412,6 +543,10 @@ jobs:
         run: |
           set -euo pipefail
           tarball="$(find /tmp/pkg/pnpm -name '*.tgz' -print -quit)"
+          if [ -z "$tarball" ] || [ ! -f "$tarball" ]; then
+            echo "::error::/tmp/pkg/pnpm 里没有 tarball——别让后续的说明符解析失败盖住这个真实原因"
+            exit 1
+          fi
           mkdir -p /tmp/probe-pn && cd /tmp/probe-pn
           npm init -y >/dev/null
           pnpm add "$tarball"
@@ -448,7 +583,7 @@ jobs:
           # 实测在 pnpm 布局的项目里跑 `npm install -D` 会以
           # "Cannot read properties of null (reading 'matches')" 崩掉——那是 npm 读不懂
           # pnpm 留下的 node_modules 树，与本包无关，但足以让这一档误报。
-          pnpm add -D typescript@7.0.2 @types/node@26.6.11
+          pnpm add -D "typescript@${TYPESCRIPT_VERSION}" "@types/node@${TYPES_NODE_VERSION}"
           cat > probe.ts <<'TS'
           import { jobOutcomeOf } from "@jayyuen66/dsh-plugin-shared/tool";
           import type { JobOutcome } from "@jayyuen66/dsh-plugin-shared/tool";
@@ -519,8 +654,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # 本仓的 workflow 不用 git 写动词，token 没必要留在 .git/config 里：
-          # 后续步骤会跑仓库自己的 install/构建/测试脚本，也就跑得到依赖里的脚本。
+          # 本仓的 workflow 不用 git 写动词，token 没必要留在 .git/config 里。这个 job 尤其：
+          # 后续步骤只下载并运行一个上游二进制，不跑仓库的 install/build/test，所以这里连
+          # 「依赖脚本会读 .git/config」这条理由都用不上——最小权限本身就是理由。
           persist-credentials: false
       - name: 跑 actionlint
         run: |

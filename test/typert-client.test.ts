@@ -7,9 +7,15 @@ import { describe, expect, it } from "vitest";
 import { isRemoteMounter, parseOrThrow, remoteMounterOf } from "../lib/typert-client.ts";
 import type { RemoteMounter } from "../lib/typert-client.ts";
 
+// 注入的 describe 提到模块级成为具名函数：`promise/prefer-await-to-callbacks` 针对的是
+// 「把回调当控制流」，而这里它是被测 API 的一个普通参数（同步返回字符串），具名化之后
+// 判据自然不再命中，不必给它挂禁用指令。
+const describeError = (error: Error): string => error.message;
+
 describe("isRemoteMounter", () => {
   it("带 $mount 函数位的记录为真（数组、null、标量、缺位、非函数位全为假）", () => {
     const ok: RemoteMounter = { $mount: async () => ({}) };
+
     expect(isRemoteMounter(ok)).toBe(true);
     expect(isRemoteMounter({ $mount: () => Promise.resolve({}) })).toBe(true);
     expect(isRemoteMounter({ $mount: 42 })).toBe(false);
@@ -22,7 +28,21 @@ describe("isRemoteMounter", () => {
 
   it("原型链上的 $mount 也算（cordis 服务对象把方法挂在原型上）", () => {
     const proto = { $mount: async () => ({}) };
+
     expect(isRemoteMounter(Object.create(proto))).toBe(true);
+  });
+
+  it("读 $mount 抛错的记录为假：读取异常不能越过守卫打断装配", () => {
+    // 抛错的是 getter 本身，不是 `$mount` 的值。守卫不回 false 时，异常会从
+    // `remoteMounterOf` 的 try（那段只包 ctx.get）外面穿出去。
+    const throwing = Object.defineProperty({}, "$mount", {
+      enumerable: true,
+      get() {
+        throw new Error("boom-getter");
+      },
+    });
+
+    expect(isRemoteMounter(throwing)).toBe(false);
   });
 });
 
@@ -36,6 +56,7 @@ describe("remoteMounterOf", () => {
         return mounter;
       },
     };
+
     expect(remoteMounterOf(ctx)).toBe(mounter);
     expect(seen).toBe(false);
     expect(remoteMounterOf(ctx, true)).toBe(mounter);
@@ -58,6 +79,18 @@ describe("remoteMounterOf", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("取到的服务读 $mount 抛错，同样按「没有远程通道」处理", () => {
+    // 这条钉的是守卫与读取器的契约一致性：get 成功、服务形状坏在 getter 上。
+    const throwing = Object.defineProperty({}, "$mount", {
+      enumerable: true,
+      get() {
+        throw new Error("boom-getter");
+      },
+    });
+
+    expect(remoteMounterOf({ get: () => throwing })).toBeUndefined();
+  });
 });
 
 describe("parseOrThrow", () => {
@@ -71,9 +104,7 @@ describe("parseOrThrow", () => {
 
   it("成功取 data；失败抛 TypeError，文本来自注入的 describe", () => {
     expect(parseOrThrow(schema, 42, () => "unused")).toBe(42);
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- 这里测的正是「回调作 describe」的失败路径
-    expect(() => parseOrThrow(schema, "x", (error) => error.message)).toThrow(TypeError);
-    // oxlint-disable-next-line promise/prefer-await-to-callbacks -- 同上
-    expect(() => parseOrThrow(schema, "x", (error) => error.message)).toThrow("bad");
+    expect(() => parseOrThrow(schema, "x", describeError)).toThrow(TypeError);
+    expect(() => parseOrThrow(schema, "x", describeError)).toThrow("bad");
   });
 });

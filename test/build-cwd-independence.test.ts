@@ -83,13 +83,27 @@ describe("构建产物与 process.cwd 无关", () => {
     }
   });
 
-  it("缺省压缩档同样与 process.cwd 无关，且不泄漏绝对包根", async () => {
+  it("缺省压缩档：产物与 process.cwd 无关，且任何形态的路径文本都不进产物", async () => {
     const root = await fixture();
     try {
       const fromOutside = await buildFrom(root, path.dirname(root));
       const fromPackage = await buildFrom(root, root);
+      // 这条相等判据本身**抓不到 cwd 回归**：缺省档是 compress-only，rolldown 会把模块横幅
+      // 整段剥掉（实测缺省档产物只有 62 字节、一个注释都不剩），cwd 唯一的可观察投影就此消失，
+      // 于是「不固定 cwd」与「固定 cwd」产出逐字节相同。真正的回归检测在下面那两条正面判据上；
+      // 相等这一条保留，是因为它对**其它**回归（时间戳、随机 id、绝对路径）仍然有效。
       assert.equal(fromOutside, fromPackage);
+      // 正面判据一：产物非空且含被测代码。没有它，「两次都产出空串」也能让上面那条相等判据通过。
+      assert.match(fromOutside, /export\s*\{\s*value\s*\}/u, fromOutside.slice(0, 400));
+      assert.match(fromOutside, /function\s+bump/u, fromOutside.slice(0, 400));
+      // 正面判据二：缺省档里不许出现任何形态的路径文本——绝对包根与**相对**的 `// lib/a.ts`
+      // 横幅都算。这条是 cwd 面的守门人：哪天有人让模块横幅在压缩后活下来（或把它改成非注释
+      // 形态），相对路径就会随之出现，而那时的产物是否还 cwd 无关，就得重新论证；它在这里先变红。
       assert.ok(!fromOutside.includes(root), "产物里不得出现构建机的绝对包根");
+      assert.ok(
+        !/\/lib\/a\.ts|host\.ts/u.test(fromOutside),
+        `产物里不得出现相对路径文本（缺省压缩档应剥掉模块横幅）：${fromOutside.slice(0, 400)}`,
+      );
       assert.ok(!fromOutside.includes("#region"), "生产构建不应有 HMR region 横幅");
     } finally {
       await rm(root, { recursive: true, force: true });

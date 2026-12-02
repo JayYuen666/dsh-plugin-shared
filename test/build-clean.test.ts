@@ -60,9 +60,29 @@ describe("build-clean", () => {
   });
 
   it("非 ENOENT 错误必须向调用方传播，不得吞成成功", async () => {
-    // 含空字节的路径会被 rm 以 ERR_INVALID_ARG_VALUE 拒绝；这不是 ENOENT，force 不得吞掉。
+    // 含空字节的**绝对**路径会被 rm 以 ERR_INVALID_ARG_VALUE 拒绝；这不是 ENOENT，force 不得吞掉。
     // 用参数错误而不是 chmod：后者在 Windows 上不成立，这条用例要三格矩阵都能跑。
-    await assert.rejects(cleanDist("\0"), { code: "ERR_INVALID_ARG_VALUE" });
+    // 路径必须是绝对的：cleanDist 现在先过入参守卫（下一组用例），相对路径在判据之前就退出了。
+    const nul = path.join(tmpdir(), "dsh-build-clean-nul\0");
+    await assert.rejects(cleanDist(nul), { code: "ERR_INVALID_ARG_VALUE" });
+  });
+
+  it("拒绝相对路径与空串，不按 cwd 误删", async () => {
+    // 这条守的是「整棵 dist 的 rm -rf 只能落在绝对路径上」：喂进相对路径时 Node 会按进程 cwd
+    // 解析，从别的工作目录起构建脚本删掉的就是别人的目录。判据要在 rm 之前，所以这里断言的是
+    // 我们自己的 TypeError，而不是文件系统层的 ENOENT/EPERM。
+    // 类型面收窄在外，运行期才可能传进非字符串：这条用例本身就是「不信类型注释」的判据。
+    // 用 Promise.all 而不是 for…await：五次拒绝互不依赖，串行只会让「一个没拒」在第六行才报，
+    // 而且并行能保证五个入参全部真被断言过（串行时第一条抛别的错就吞掉后面四条）。
+    const bad = ["dist", "./dist", "", undefined, null];
+    await Promise.all(
+      bad.map((value) =>
+        assert.rejects(cleanDist(value as unknown as string), {
+          name: "TypeError",
+          message: /只接受绝对路径/u,
+        }),
+      ),
+    );
   });
 
   it("清理失败只报告一次并以 1 退出，成功才打印 cleaned", async () => {

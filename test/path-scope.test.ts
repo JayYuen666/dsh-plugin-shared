@@ -134,6 +134,7 @@ describe("normalizeAbsolutePath（词法归一 + 越根拒绝）", () => {
     for (const bad of ["C:repo", String.raw`\repo`]) {
       expect(() => normalizeAbsolutePath(bad, "win32", PATH_MESSAGES)).toThrow(/not-absolute/u);
     }
+
     expect(() => normalizeAbsolutePath(String.raw`C:\..\x`, "win32", PATH_MESSAGES)).toThrow(
       /escapes/u,
     );
@@ -165,9 +166,11 @@ describe("assertAbsoluteRoot（类型/必填/NUL/绝对/根）", () => {
   it("POSIX：规范化后交出，根与越根都拒绝", () => {
     expect(assertAbsoluteRoot("  /repo//sub/  ", "posix", ROOT_MESSAGES)).toBe("/repo/sub");
     expect(assertAbsoluteRoot("/repo/../other", "posix", ROOT_MESSAGES)).toBe("/other");
+
     for (const bad of ["/", "//", "/repo/.."]) {
       expect(() => assertAbsoluteRoot(bad, "posix", ROOT_MESSAGES)).toThrow(/root:/u);
     }
+
     expect(() => assertAbsoluteRoot("/a/../../b", "posix", ROOT_MESSAGES)).toThrow(/escapes/u);
   });
 
@@ -178,9 +181,11 @@ describe("assertAbsoluteRoot（类型/必填/NUL/绝对/根）", () => {
     expect(assertAbsoluteRoot(String.raw`\\srv\share\dir`, "win32", ROOT_MESSAGES)).toBe(
       String.raw`\\srv\share\dir`,
     );
+
     for (const bad of ["C:\\", String.raw`\\srv\share`]) {
       expect(() => assertAbsoluteRoot(bad, "win32", ROOT_MESSAGES)).toThrow(/root:/u);
     }
+
     expect(() => assertAbsoluteRoot(String.raw`C:\repo\..\..\x`, "win32", ROOT_MESSAGES)).toThrow(
       /escapes/u,
     );

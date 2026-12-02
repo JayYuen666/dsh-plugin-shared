@@ -5,6 +5,8 @@
     "moduleResolution": "NodeNext",
     "lib": ["ES2024"],
     "types": ["node"],
+    "esModuleInterop": true,
+    "rewriteRelativeImportExtensions": true,
     "strict": true,
     "noImplicitOverride": true,
     "noImplicitReturns": true,

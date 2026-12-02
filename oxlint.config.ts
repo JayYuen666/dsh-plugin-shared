@@ -17,96 +17,75 @@ export default definePluginConfig({
       apis: ["execFileSync"],
     },
     {
-      // 装饰器预转换四件套：跑一次 `tsc` 子进程（spawnSync）、在系统临时目录里开一个
-      // scratch 目录（mkdtempSync）、写临时源文件（writeFileSync / mkdirSync）、收尾时删掉它（rmSync）。
-      // 五个调用都在 lib/decorator-lowering.ts 里，且都在两条流水线的**同步**钩子上
+      // 装饰器预转换的外壳：跑一次 `tsc` 子进程（spawnSync）、在系统临时目录里开一个
+      // scratch 目录（mkdtempSync）、建源目录与输出目录（mkdirSync 两处）、写临时源文件
+      // （writeFileSync）、收尾时删掉整棵 scratch（rmSync）。这里登记的是五个 API、共六处
+      // 调用，全部在 lib/decorator-lowering.ts 里，且都在两条流水线的**同步**钩子上
       // （rolldown/vite 的 transform 只吃同步返回），换成 async 会与钩子的签名直接冲突。
       files: ["lib/decorator-lowering.ts"],
       apis: ["spawnSync", "mkdtempSync", "mkdirSync", "rmSync", "writeFileSync"],
     },
   ],
-  // `unicorn/no-thenable` 这一条按文件关闭，范围收到单个用例文件。
-  // `unicorn/no-thenable` 禁的是「把 thenable 当公开 API 自造」。而 lesson-bus 的被测对象
-  // 恰恰是 `isThenable` 对各种形状的判定，其中一支是**函数型** thenable：不造出这个形状，
-  // 那条分支就测不到，而漏判的方向是不安全的——无人接住的 rejection 会变成进程级未处理拒绝。
-  // 判断在这里的前提不成立，所以按文件收窄关闭，而不是为了通过 lint 把测试改成绕开判断。
+  // `unicorn/no-thenable` 不再按文件关闭：lesson-bus 的两处造 thenable 形状改用行内
+  // `oxlint-disable-next-line` 定向放行，规则在本文件其余位置仍然生效。
+  // card-ui 用 createElement 写 JSX-free 组件：单字符 SVG 属性键、嵌套元素与
+  // 长组件函数是这套写法的固有形状，用放宽选项而不是关规则：
+  // - id-length 放行 SVG 的 d/r 与泛型 K；
+  // - max-lines-per-function 放到 350（最长 SelectField 338 行）；
+  // - max-nested-calls 放到 6（实测最深 5 层）；
+  // - cognitive-complexity 放到 20（实测最高 19）。
+  // 用例文件同样用放宽选项，只有测试数据里的重复字面量保留文件级 off。
   extraOverrides: [
     {
-      files: ["test/lesson-bus.test.ts"],
-      rules: { "unicorn/no-thenable": "off" },
-    },
-    {
-      // card-ui 用 createElement 写 JSX-free 组件：单字符 SVG 属性键、嵌套元素与
-      // 长组件函数是这套写法的固有形状，逐条改写只会把结构拆碎。
       files: ["lib/card-ui/*.ts"],
       rules: {
-        "eslint/id-length": "off",
-        "eslint/max-lines-per-function": "off",
-        "unicorn/max-nested-calls": "off",
-        "sonarjs/cognitive-complexity": "off",
+        "eslint/id-length": [
+          "error",
+          { exceptions: ["a", "i", "t", "x", "y", "z", "d", "r", "K"] },
+        ],
+        "eslint/max-lines-per-function": [
+          "error",
+          { max: 350, skipBlankLines: true, skipComments: true },
+        ],
+        "unicorn/max-nested-calls": ["error", { max: 6 }],
+        "sonarjs/cognitive-complexity": ["error", 20],
       },
     },
     {
-      // 用例里反复出现的字段名与文案是测试数据，不是可复用常量。
+      // 用例里的字段名与文案是测试数据，不是可复用常量；短泛型 T 与短夹具名
+      // 由 id-length 的 exceptions 放行，嵌套深度按实测放到 6。
       files: ["test/card-ui.test.ts"],
       rules: {
-        "eslint/id-length": "off",
-        "eslint/max-lines-per-function": "off",
-        "unicorn/max-nested-calls": "off",
+        "eslint/id-length": ["error", { exceptions: ["a", "i", "t", "x", "y", "z", "T"] }],
+        "unicorn/max-nested-calls": ["error", { max: 6 }],
         "sonarjs/no-duplicate-string": "off",
       },
     },
   ],
   offReasons: {
-    "unicorn/no-thenable": {
-      kind: "仅限特定文件",
-      measured: 2,
-      note: "被测对象就是 thenable 判定本身；只有这一个用例文件需要造出函数型 thenable 形状",
-    },
-    "eslint/id-length": {
-      kind: "仅限特定文件",
-      measured: 5,
-      note: "card-ui 与它的用例使用 SVG 单字符属性键与短测试数据名；文件级收窄",
-    },
-    "eslint/max-lines-per-function": {
-      kind: "仅限特定文件",
-      measured: 2,
-      note: "createElement 组件与它的 describe 块按结构分组；文件级收窄",
-    },
-    "unicorn/max-nested-calls": {
-      kind: "仅限特定文件",
-      measured: 7,
-      note: "JSX-free 的 createElement 天然多层嵌套；文件级收窄",
-    },
-    "sonarjs/cognitive-complexity": {
-      kind: "仅限特定文件",
-      measured: 1,
-      note: "下拉的键盘分派集中在一处；文件级收窄",
-    },
     "sonarjs/no-duplicate-string": {
       kind: "仅限特定文件",
-      measured: 5,
-      note: "用例里的字段名与文案是测试数据；文件级收窄",
+      measured: 24,
+      note: "用例里的字段名与文案是测试数据，24 处重复最高 45 次；抽成常量会把断言与夹具拆散，阈值放到 50 才清零则等于失效",
     },
   },
   // 只登记真正会出现在标题开头的技术名。每登记一条就多一片免检范围（命中前缀即整条标题免检），
-  // 所以陈旧的条目必须删掉：IPv4 在本仓用例标题里已经一处都没有了。
+  // 所以陈旧的条目必须删掉，而这一条不许靠人工巡检——test/oxlint-prefixes.test.ts 拿本表
+  // 与 `test/` 里真实标题的双向镜像比对，多写一条（无对应标题）与漏写一条（标题大写起头却
+  // 没登记）都判红。名单本身只收「标题确实以这个完整术语开头」的名字。
   titlePrefixes: [
-    "Buffer",
-    "CSRF",
     "Field",
-    "Home",
     "InfoTip",
     "ListField",
     "NaN",
     "NumberField",
     "PTC",
     "POSIX",
-    "SaveBar",
+    "Proxy",
+    "SecretField",
     "SelectField",
     "TextField",
-    "ToggleField",
+    "ToggleCell",
     "Windows",
-    "Win32",
   ],
 });

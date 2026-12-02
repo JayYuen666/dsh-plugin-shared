@@ -1,4 +1,5 @@
-export const name = "@jayyuen66/dsh-plugin-shared";
+/** 客户端行按这枚名字被宿主对上；取单一真源，见 package-name.ts。 */
+export { PACKAGE_NAME as name } from "./package-name.ts";
 
 /** 客户端行只提供组件与工具函数；这个入口只让 Cordis 客户端把行当作插件装载。 */
 export function apply(): void {
@@ -7,6 +8,8 @@ export function apply(): void {
 
 export {
   CARD_UI_CSS,
+  CARD_UI_CSS_VERSION,
+  CARD_UI_OVERRIDE_STYLE_ID,
   CARD_UI_STYLE_ID,
   Badge,
   Callout,
@@ -41,7 +44,12 @@ export {
   ToolRowGrid,
   ToolRowItem,
   ensureCardUiCss,
+  hasContent,
+  hasText,
+  joinText,
+  nextDomId,
   splitHint,
+  useDomId,
   useCardDraft,
   useInvalidFields,
   withInvalidField,
@@ -53,8 +61,11 @@ export type {
   DataTableRow,
   DotTone,
   FieldBase,
+  TipPlacement,
   InvalidFields,
   KpiDelta,
+  KpiGridProps,
+  KpiTileProps,
   LogPanelAction,
   MeterTone,
   ProgressBarProps,
@@ -62,6 +73,8 @@ export type {
   SelectOption,
   CardDraft,
   CardDraftOptions,
+  CardUiDocument,
+  CardUiStyleTag,
   ToolRowValueTone,
 } from "./card-ui.ts";
 export { diffTouched, formValueEquals } from "./card-diff.ts";

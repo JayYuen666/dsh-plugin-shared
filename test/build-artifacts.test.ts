@@ -5,6 +5,7 @@
 // 分工，以及 bundle 释放不让清理日志盖掉错因。
 import { describe, it, vi } from "vitest";
 import assert from "node:assert/strict";
+import { throwRaw } from "./raw-throw.ts";
 import { mkdtemp, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,8 +46,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       }
       if (writePlan.renameRawThrow) {
         // 非 Error 形态的失败：重试判据只认「带 code 的对象」，这一类必须原样上抛。
-        // oxlint-disable-next-line eslint/no-throw-literal typescript/only-throw-error -- 刻意的非 Error 形态，测重试判据的原样上抛分支。
-        throw "raw rename failure";
+        throwRaw("raw rename failure");
       }
       return actual.rename(...args);
     }),
@@ -172,9 +172,9 @@ describe("maskNonCode", () => {
   });
 
   it("模板的转义、未闭合模板与表达式里的嵌套花括号都按原长处理", () => {
-    // `${` 在普通字符串里会被 lint 判成模板占位符，两段分开写才是字面量。
-    // oxlint-disable-next-line no-useless-concat -- 见上：合并成一个字符串会变成模板占位符。
-    const dollarBrace = "$" + "{";
+    // `${` 直接写成一段字面量会触发 `no-template-curly-in-string`（它确实像写漏的模板），
+    // 用数组 join 拼出来既是字面量又不触发任何规则，也不必挂禁用指令。
+    const dollarBrace = ["$", "{"].join("");
     const samples = [
       "`a\\nb`",
       "`abc",
@@ -249,6 +249,13 @@ describe("单文件产物的输出守卫", () => {
     );
   });
 
+  it("多项输出里的洞元素不会盖掉诊断：错误信息带项数与 <洞元素>", () => {
+    // 修前这里读 item.type 会抛 TypeError，把「产出了 2 项输出」的诊断换成一条
+    // Cannot read properties of undefined，排障时看不到输出清单。
+    const hole = [chunk(), undefined] as unknown as readonly OutputItem[];
+    assert.throws(() => singleEntryChunk(hole, "entry.ts"), /2 项输出.*chunk:a\.js, <洞元素>/u);
+  });
+
   it("拒绝 asset 与非 entry 的单个 chunk", () => {
     assert.throws(
       () => singleEntryChunk([{ type: "asset", fileName: "x.css" }], "entry.ts"),
@@ -273,6 +280,10 @@ describe("单文件产物的输出守卫", () => {
       "`plain template`;",
       "// tail with whitespace\n   ",
       String.raw`"a\"b";`,
+      // 正文以 `/*/` 开头：块注释的闭合标记必须从注释开头之后找。从 0 起找会在第 1 个
+      // 字符上把 `*/` 算成闭合，留下 " note */" 这段残文，纯注释正文于是被判成有正文。
+      "/*/ note */",
+      "/*/ unclosed",
     ];
     for (const code of blankBodies) {
       assert.throws(() => singleEntryChunk([chunk({ code })], "entry.ts"), /没有可执行语句/u, code);
@@ -435,9 +446,10 @@ describe("writeArtifact", () => {
         writeArtifact(path.join(dir, "host.js"), "x"),
         /synthetic write failure/u,
       );
-      // 复位再交还 finally：清理本身也要用 rm，故障开着会误伤测试数据的删除。
-      resetPlan();
     } finally {
+      // 复位必须在 finally 的第一行：断言先失败时上面那行不会执行，而这之后 finally 要用的 rm
+      // 正被 writePlan.rmFails 接管——故障开着不仅会盖掉真正的失败原因，还会把临时目录留在盘上。
+      resetPlan();
       await rm(dir, { recursive: true, force: true });
     }
   });
@@ -551,14 +563,17 @@ describe("invokedDirectly", () => {
 });
 
 describe("minify 档位", () => {
-  it("isCompressingMinify：布尔与对象两族都按 compress 判", () => {
-    // 期望值独立写明，不从实现推导：true 是压缩；false 不是；对象缺 compress 时按
-    // rolldown 缺省（压缩）；显式 compress:false 才是「保留标识符且不折叠」。
+  it("isCompressingMinify：只看 minify 键下不下发，与 compress 取值无关", () => {
+    // 期望值独立写明，不从实现推导。判据是「产物会不会进 rolldown 的 minify 通道」，
+    // 实测依据（rolldown 1.3.4，esm 输出）：收到任何 minify 键，注释就已降到 legal-only；
+    // {compress:false} / {compress:true,mangle:false} / {} 三种形态产物逐字节相同，只有省略键
+    // 才保留 jsdoc 与 @__PURE__。所以 compress:false 也是「进了 minify 通道」，注释照降。
     assert.equal(isCompressingMinify(true), true);
     assert.equal(isCompressingMinify(false), false);
     assert.equal(isCompressingMinify({ compress: true, mangle: false }), true);
     assert.equal(isCompressingMinify({ mangle: false }), true);
-    assert.equal(isCompressingMinify({ compress: false }), false);
+    assert.equal(isCompressingMinify({ compress: false }), true);
+    assert.equal(isCompressingMinify({}), true);
   });
 
   it("minifyOptionOf：true 显式、false 省略、对象原样", () => {

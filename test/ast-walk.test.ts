@@ -72,6 +72,79 @@ describe("walkAst", () => {
     assert.deepEqual(visited, [undefined, "later"]);
   });
 
+  it("活着的 Proxy 在 ownKeys 上抛错：按没有成员处理，节点本身仍被访问", () => {
+    const hostile = new Proxy(
+      { type: "hostile" },
+      {
+        ownKeys() {
+          throw new Error("boom-ownKeys");
+        },
+      },
+    );
+    const visited: unknown[] = [];
+    const hit = walkAst({ broken: hostile, later: { type: "later" } }, (node) => {
+      visited.push(node["type"]);
+      return node["type"] === "later";
+    });
+    assert.equal(hit, true);
+    // 三个节点：根、hostile 自己（成员读不出来，于是没有子节点）、later。
+    assert.deepEqual(visited, [undefined, "hostile", "later"]);
+  });
+
+  it("活着的 Proxy 在 get 上抛错：成员按取不到处理，遍历继续", () => {
+    const hostile = new Proxy(
+      { type: "hostile", child: { type: "child" } },
+      {
+        get(target, key, receiver) {
+          if (key === "child") {
+            throw new Error("boom-get");
+          }
+          // 先落一个 unknown 再返回：Reflect.get 的静态类型是 any，直接 return 会撞
+          // typescript(no-unsafe-return)——这里正是要「原样转发」，标成 unknown 即可。
+          const forwarded: unknown = Reflect.get(target, key, receiver);
+          return forwarded;
+        },
+      },
+    );
+    assert.equal(
+      walkAst(hostile, () => false),
+      false,
+    );
+  });
+
+  it("活着的 Proxy 数组在 length 上抛错：按空数组处理", () => {
+    // Array.isArray 不看 trap，所以它仍被当成数组；随后读 length 才抛。
+    const hostile = new Proxy([1, 2], {
+      get() {
+        throw new Error("boom-length");
+      },
+    });
+    assert.equal(
+      walkAst({ broken: hostile }, () => false),
+      false,
+    );
+  });
+
+  it("活着的 Proxy 数组在取项上抛错：该项跳过，兄弟项照常访问", () => {
+    const target = [{ type: "first" }, { type: "second" }];
+    const hostile = new Proxy(target, {
+      get(source, key, receiver) {
+        if (key === "0") {
+          throw new Error("boom-item");
+        }
+        const forwarded: unknown = Reflect.get(source, key, receiver);
+        return forwarded;
+      },
+    });
+    const visited: unknown[] = [];
+    const hit = walkAst(hostile, (node) => {
+      visited.push(node["type"]);
+      return node["type"] === "second";
+    });
+    assert.equal(hit, true);
+    assert.deepEqual(visited, ["second"]);
+  });
+
   it("null 与原始值直接跳过", () => {
     assert.equal(
       walkAst(null, () => true),

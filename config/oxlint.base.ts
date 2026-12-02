@@ -35,6 +35,10 @@ export interface OffJustification {
 /** `no-unsafe-call` / `-assignment` / `-return` / `-argument` 四条的依据与 member-access 同一条。 */
 const NOTE_UNSAFE_SAME_AS_MEMBER_ACCESS = "同 no-unsafe-member-access";
 
+/** padding 七条细粒度规则与聚合规则 `padding-around-all` 的重复关系。 */
+const NOTE_PADDING_SUBSUMED_BY_AGGREGATE =
+  "padding-around-all 已组合本规则的全部检查；同时开启会在同一处重复报同一条缺空行";
+
 /**
  * 实测方法：临时把基线里每条 `off`（rules 与 override 层都算）翻成 `error` 再跑当期工作区的全部
  * 成员（那一轮是 15 个成员）、与基线取差数 `::error` 行，按路径分成 prod / test / scripts 三类。`--deny=<rule>` 盖不住
@@ -52,11 +56,6 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
   // 被 require-hook 判成「setup 没进 hook」（3 条）、注释里出现官方设置 API 名 `describe()`
   // 被 no-commented-out-tests 判成「注释掉了用例」（3 条）、
   // dir-prep-organize 的 client-entry.ts 同类 1 条。
-  "import/consistent-type-specifier-style": {
-    kind: "实测有害",
-    measured: 2,
-    note: "TS 7.0.2 对同模块的分立 value import + import type 解析判成功但丢 value 绑定（TS2307），按规则改顶层分立即编译不过；合并成 inline type 后 lint 关掉的这 2 条即该文件的全部命中",
-  },
   "vitest/*": { kind: "仅限特定文件", measured: 7, note: "用例结构类判断在非用例文件上无从计算" },
   "vitest/no-hooks": {
     kind: "上游不推荐",
@@ -69,9 +68,9 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     note: "平台/宿主版本分支是刻意的（macOS 与 Linux 的家目录形态、0.1.7 与 0.1.6 的 API 差异）",
   },
   "vitest/max-expects": {
-    kind: "上游不推荐",
-    measured: 163,
-    note: "给单条用例的断言条数设上限属风格偏好，不指向缺陷",
+    kind: "仅限特定文件",
+    measured: 0,
+    note: "非用例文件无从判定；用例文件按 max 20 生效（实测 0 条），只挡超长用例",
   },
   "vitest/prefer-expect-assertions": {
     kind: "上游不推荐",
@@ -122,6 +121,41 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     kind: "实测有害",
     measured: 89,
     note: "同族，放宽成 toFalsy() 同样是削弱断言",
+  },
+  "vitest/padding-around-after-all-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 1,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-after-each-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 43,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-before-all-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 13,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-before-each-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 80,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-describe-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 22,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-expect-groups": {
+    kind: "与已启用规则互斥",
+    measured: 4135,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
+  },
+  "vitest/padding-around-test-blocks": {
+    kind: "与已启用规则互斥",
+    measured: 0,
+    note: NOTE_PADDING_SUBSUMED_BY_AGGREGATE,
   },
 
   // ===== 仅限特定文件：JS plugin 的按文件收窄 =====
@@ -191,11 +225,6 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     measured: 277,
     note: "包内 lib/ 与 test/ 的相对父级引用是既有结构",
   },
-  "import/max-dependencies": {
-    kind: "上游不推荐",
-    measured: 25,
-    note: "给 import 条数设上限；宿主侧消费官方服务天然依赖多",
-  },
   "node/no-process-env": {
     kind: "上游不推荐",
     measured: 51,
@@ -232,9 +261,9 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     note: "禁 `undefined` 字面量，与本仓大量显式可选返回形态冲突",
   },
   "eslint/no-void": {
-    kind: "上游不推荐",
-    measured: 172,
-    note: "禁 `void` 前缀，而 `void promise` 正是满足 no-floating-promises 的官方写法",
+    kind: "仅限特定文件",
+    measured: 0,
+    note: "生产侧按 allowAsStatement 开启（fire-and-forget 的 void 语句合法）；测试里的 mock 回调仍是表达式级 void，保持 off",
   },
   "unicorn/no-null": {
     kind: "上游不推荐",
@@ -265,11 +294,6 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
   },
 
   // ===== 仅限特定文件：测试替身与构建脚本 =====
-  "typescript/no-explicit-any": {
-    kind: "仅限特定文件",
-    measured: 1,
-    note: "用例里的桩件面（mini-react 之类）需要 any 才塞得进官方签名",
-  },
   "typescript/no-non-null-assertion": {
     kind: "仅限特定文件",
     measured: 536,
@@ -300,11 +324,6 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
       "覆盖范围没有因此变小：全仓逐行去重实测 514 行两点同报、typescript 独有 0 行、eslint 独有只落在" +
       "用例范围与配置自身的中间态；而 --type-aware 实测对 .mjs 也会由扩展那条报出，" +
       "所以 scripts/*.mjs 面不需要基线那条补位。用例文件由 TEST_OVERRIDES 整族豁免",
-  },
-  "eslint/max-statements": {
-    kind: "仅限特定文件",
-    measured: 549,
-    note: "用例体天然长（given/when/then 展开）",
   },
   "eslint/max-lines-per-function": { kind: "仅限特定文件", measured: 365, note: "同上" },
   "eslint/max-lines": {
@@ -413,11 +432,6 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
     measured: 6,
     note: "报的是 React 编译器 BuildHIR 自己不支持 try/catch(-finally) 的上游 TODO，不是代码缺陷",
   },
-  "react/rules-of-hooks": {
-    kind: "仅限特定文件",
-    measured: 3,
-    note: "只对用例文件豁免（TEST_FILE_OVERRIDES）：测试架在组件树外直接驱动卡片适配 hook（useCardOf / useSyncExternalStore 桩），调用次数顺序由桩件固定。键用表载前缀 react/（诊断文案显示 react-hooks(...) 是显示名，配置键以 --rules 的 Source 列为准）",
-  },
 };
 
 /**
@@ -425,7 +439,8 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
  *
  * `definePluginConfig` 出口处会扫最终 rules 与每一条 override，任何一层把它们重新写成 off 都抛；
  * `offReasons` 也不能恢复这条豁免。这里的“退役”指的是 off 条目被撤销，不是规则本身被移出规则表
- * —— {@link BASE_RULES} 仍然挂着它们，所以任何 off 都是复辟。
+ * —— 它由 `categories.restriction` 全局开着（不是靠 {@link BASE_RULES} 里一条显式条目，
+ * 那两处概念不同：categories 是整类开关，BASE_RULES 是逐条设置），所以任何 off 都是复辟。
  */
 export const RETIRED_OFFS: string[] = ["typescript/no-empty-object-type"];
 
@@ -665,8 +680,13 @@ function assertSingleSupplied(
  *
  * 导出且把解析器做成入参，是为了「解析失败」那一支在**本仓**可测：本仓 devDependencies
  * 装着 sonarjs，真实的解析路径永远成功，那两个分支就只能靠注入 stub 走到（与 `LauncherLocator`、
- * `ProjectKeyOptions.realpath` 同一套可注入选项的取舍）。生产侧的 consumer 是
- * `definePluginConfig`，故这不是「只被测试养着的导出」。
+ * `ProjectKeyOptions.realpath` 同一套可注入选项的取舍）。
+ *
+ * ⚠ `definePluginConfig` **不**走这里：它挂的是四个常驻插件，组装在
+ * {@link resolveBundledJsPlugins}（那一条对每个插件都做了同一套供给/去重判定）。本函数保留为
+ * sonarjs 单插件的独立入口——下游要自己拼一份只含 sonarjs 的 `jsPlugins` 时可以直接用；
+ * 仓内目前只有 `test/config-oxlint.test.ts` 在调它，所以它的行为由那份用例负责盯住，
+ * 不要因为「生产没人调」就把它删掉：它是 `./config/oxlint` 已发布的导出面。
  *
  * @param callerPlugins - 调用方经 `jsPlugins` 传入的入口；undefined / 空数组均可
  * @param resolve - sonarjs 入口解析器（生产用真实实现，测试注桩）
@@ -837,8 +857,9 @@ export const REGEXP_RULES: RuleTable = {
 };
 
 /**
- * `eslint-plugin-zod` recommended 的 24 条里去掉 `consistent-schema-var-name` 后的 23 条
- * （针对 zod 4）。
+ * `eslint-plugin-zod` recommended 的 25 条里去掉 `consistent-schema-var-name` 后的 24 条
+ * （针对 zod 4；条数由 `test/config-oxlint.test.ts` 直接与插件导出的 `configs.recommended`
+ * 逐条比对，不靠这里的注释保鲜——注释写错不会红，但表少一条会）。
  *
  * 实测（oxlint 1.90、9 包）：
  *  - `consistent-import` 默认要求 namespace import，与本仓统一的 `import { z } from "zod"` 冲突；
@@ -959,8 +980,12 @@ const BASE_IGNORE_PATTERNS: string[] = [
 ];
 
 /**
- * oxlint 认识的 vitest 规则全集（取自 `oxlint --rules` 的表格，73 条）。整族在基线 off，再由
+ * oxlint 认识的 vitest 规则全集（取自 `oxlint --rules` 的表格，79 条）。整族在基线 off，再由
  * TEST_FILE_OVERRIDES 在用例文件上 on —— 理由见 OFF_JUSTIFICATIONS 里的 `vitest/*`。
+ *
+ * padding 族只留聚合规则 `padding-around-all` 在用例文件上开启：它逐条组合了
+ * after-all / after-each / before-all / before-each / describe / expect-groups / test-blocks
+ * 的全部检查，七条细粒度规则同时开启只会在同一处重复报同一条缺空行。
  *
  * 这是一张**快照**，不是「上游新增规则自动落在生产文件之外」的机制：`categories` 是全局
  * error 开关，上游在任一 category 里新增 vitest 规则，它就会先作用到每一个 host.ts。
@@ -998,6 +1023,12 @@ export const VITEST_ALL_RULES: string[] = [
   "vitest/no-test-return-statement",
   "vitest/no-unneeded-async-expect-function",
   "vitest/padding-around-after-all-blocks",
+  "vitest/padding-around-after-each-blocks",
+  "vitest/padding-around-all",
+  "vitest/padding-around-before-all-blocks",
+  "vitest/padding-around-before-each-blocks",
+  "vitest/padding-around-describe-blocks",
+  "vitest/padding-around-expect-groups",
   "vitest/padding-around-test-blocks",
   "vitest/prefer-called-exactly-once-with",
   "vitest/prefer-called-once",
@@ -1045,7 +1076,15 @@ export const VITEST_ALL_RULES: string[] = [
 
 /** 整族在用例文件上开回来时仍然豁免的那几条（理由逐条在 OFF_JUSTIFICATIONS）。 */
 const VITEST_STILL_OFF_IN_TEST_FILES = new Set<string>([
-  "vitest/max-expects",
+  // padding 族只留聚合规则 `padding-around-all`：七条细粒度规则与它逐条重复，
+  // 同时开启会在同一位置产生多条同义诊断。聚合规则本身仍由 TEST_FILE_OVERRIDES 打开。
+  "vitest/padding-around-after-all-blocks",
+  "vitest/padding-around-after-each-blocks",
+  "vitest/padding-around-before-all-blocks",
+  "vitest/padding-around-before-each-blocks",
+  "vitest/padding-around-describe-blocks",
+  "vitest/padding-around-expect-groups",
+  "vitest/padding-around-test-blocks",
   "vitest/no-conditional-in-test",
   "vitest/no-hooks",
   "vitest/no-importing-vitest-globals",
@@ -1120,7 +1159,7 @@ export const BASE_RULES: RuleTable = {
   "import/prefer-default-export": "off",
   "import/no-nodejs-modules": "off",
   "import/no-relative-parent-imports": "off",
-  "import/max-dependencies": "off",
+  "import/max-dependencies": ["error", { max: 50 }],
   // 官方 cordis 入口形态就是 default export：`vendor/cordis/src/registry.ts` 的
   // `RegistryService.plugin()` 登记 runtime 时直接读 name/Config/apply，
   // `vendor/loader/src/index.ts` 的 `unwrapExports` 先 unwrap `default`。
@@ -1133,11 +1172,10 @@ export const BASE_RULES: RuleTable = {
   "import/no-anonymous-default-export": "off",
   // 具名导出的默认对象上做成员访问是本仓对 cordis 官方声明的常态用法。
   "import/no-named-as-default-member": "off",
-  // 顶层 `import type` 与行内 `type` 修饰符原本取多数形态统一；TS 7.0.2（catalog 已升级）
-  // 对「同模块的分立 value import + import type」解析判成功但检查器丢 value 绑定
-  // （lesson-loop/rules-reader.ts 实测 TS2307，rtk 同款形态无恙），按规则改成顶层分立即编译不过。
-  // 两条要求互斥，关规则保编译；混用形态的统一等 TS 上游修复后再议。
-  "import/consistent-type-specifier-style": "off",
+  // TS 7.0.2 对「同模块的分立 value import + import type」会丢 value 绑定
+  // （lesson-loop/rules-reader.ts 实测 TS2307）；`prefer-top-level-if-only-type-imports`
+  // 正好允许「有 value 时用 inline type、纯类型时用顶层 import type」，避开该形态，实测十仓 0 条。
+  "import/consistent-type-specifier-style": ["error", "prefer-top-level-if-only-type-imports"],
   "import/no-duplicates": "error",
   "import/no-cycle": "error",
   "import/named": "error",
@@ -1185,7 +1223,7 @@ export const BASE_RULES: RuleTable = {
   // 适配器形态而非交互组件渲染形态）。单项整改（useSyncExternalStore 化、闭包提升）留给
   // 源码整改批次；measured 是放开后的实测条数，依据逐条在 OFF_JUSTIFICATIONS。
   // react-hooks/exhaustive-deps 与 rules-of-hooks 不在豁免名单内：前者 src 侧 4 条已逐站点
-  // 结构性修复（稳定化回调 + 补依赖），后者只对用例文件在 TEST_FILE_OVERRIDES 豁免。
+  // 结构性修复（稳定化回调 + 补依赖）；后者已无文件级豁免，测试架里 4 处组件树外调用改为行内 disable。
   "react/set-state-in-effect": "off",
   "react/no-deriving-state-in-effects": "off",
   "react/exhaustive-effect-dependencies": "off",
@@ -1228,9 +1266,8 @@ export const TEST_OVERRIDES: OxlintOverride = {
   rules: {
     "typescript/no-non-null-assertion": "off",
     "typescript/no-unsafe-type-assertion": "off",
-    "typescript/no-explicit-any": "off",
     "typescript/require-await": "off",
-    "eslint/max-statements": "off",
+    "eslint/max-statements": ["error", 100],
     "eslint/max-lines": "off",
     "eslint/max-lines-per-function": "off",
     "node/no-top-level-await": "off",
@@ -1240,7 +1277,10 @@ export const TEST_OVERRIDES: OxlintOverride = {
 };
 
 /**
- * 针对生产代码的 override：目前只有 `e18e/prefer-static-regex`。
+ * 针对生产代码的 override：目前有 `e18e/prefer-static-regex` 与 `eslint/no-void`。
+ *
+ * `no-void` 只收生产面：`allowAsStatement` 让 `void promise` 作为 fire-and-forget 语句合法，
+ * 与 `no-floating-promises` 不再冲突；测试里的 mock 回调仍是表达式级 `void`，保持 off。
  *
  * 该规则在全仓 1778 条（生产 78、测试 1672、其余 28），没有 fixer；全局 off、这里 on，
  * 既保住「生产代码里的内联正则提到模块作用域」这条要求，又不把测试断言与构建脚本逼成
@@ -1252,9 +1292,15 @@ export const PROD_OVERRIDES: OxlintOverride = {
   // 用例文件不能落在生产规则里：`src/foo.test.ts` 与 `src/foo.ts` 都命中 files，而 override
   // 是整条替换，后者的 error 会把前者在 BASE_RULES 里关掉的 e18e/prefer-static-regex 重新打开
   //（实测 TEST 空规则 + PROD 在后时测试文件报该规则；只把 PROD 前移也无效，必须靠 excludeFiles）。
-  excludeFiles: [...CASE_FILE_PATTERNS, ...SPEC_FILE_PATTERNS],
+  //
+  // 排除的是**整棵测试树**（TEST_FILES），不只是 `*.test.*`：`src/test/**` 与 `src/__tests__/**`
+  // 下的 helper 与测试数据同属测试面，{@link TEST_OVERRIDES} 也按这个范围豁免它们。只挡两种
+  // 用例命名会把「生产规则反而落在测试 helper 上」这种反向不一致留下来——那批文件既不在
+  // 用例的结构规则里，又背着生产代码的内联正则要求，两边都不是它该待的地方。
+  excludeFiles: [...TEST_FILES],
   rules: {
     "e18e/prefer-static-regex": "error",
+    "eslint/no-void": ["error", { allowAsStatement: true }],
   },
 };
 
@@ -1292,11 +1338,7 @@ export const TEST_FILE_OVERRIDES: OxlintOverride = {
       ]),
     ),
     "vitest/expect-expect": ["error", { assertFunctionNames: VITEST_ASSERTION_DEFAULTS }],
-    // 测试在组件树外直接驱动卡片适配 hook（dir-prep 的 useCardOf、memory-insight 的
-    // useSyncExternalStore stub）是刻意的测试形态：hook 调用次数/顺序由 stub 保证固定
-    // （见 memory-insight test/client-lifecycle.test.ts 的同构注释）。rules-of-hooks 的
-    // 「必须在组件或自定义 hook 里」对这批直接驱动不成立，只在用例文件上豁免。
-    "react/rules-of-hooks": "off",
+    "vitest/max-expects": ["error", { max: 20 }],
   },
 };
 

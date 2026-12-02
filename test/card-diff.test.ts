@@ -6,6 +6,11 @@
 import { describe, expect, it } from "vitest";
 import { diffTouched, formValueEquals } from "../lib/card-diff.ts";
 
+/** 普通记录自带 `Symbol.toStringTag`（内容相同、引用不同）。 */
+function tagged(value: number): Record<string, unknown> {
+  return { value, [Symbol.toStringTag]: "Object" };
+}
+
 describe("diffTouched", () => {
   it("值相同就不算改动，哪怕两边不是同一枚对象", () => {
     expect(diffTouched({ model: ["a", "b"] }, { model: ["a", "b"] })).toStrictEqual([]);
@@ -47,10 +52,12 @@ describe("diffTouched", () => {
 
   it("bigint 与循环引用都不抛（序列化在这两种值上直接抛 TypeError / RangeError）", () => {
     expect(diffTouched({ count: 1n }, { count: 2n })).toStrictEqual(["count"]);
+
     const left: Record<string, unknown> = {};
     left["self"] = left;
     const right: Record<string, unknown> = {};
     right["self"] = right;
+
     expect(diffTouched({ cyclic: left }, { cyclic: right })).toStrictEqual([]);
   });
 
@@ -64,6 +71,7 @@ describe("diffTouched", () => {
   it("同一对对象出现在两个字段里时，各字段独立判定（不能共用一个已访问表）", () => {
     const pair: Record<string, unknown> = { level: 1 };
     const other: Record<string, unknown> = { level: 2 };
+
     expect(diffTouched({ alpha: pair, beta: pair }, { alpha: other, beta: other })).toStrictEqual([
       "alpha",
       "beta",
@@ -77,6 +85,7 @@ describe("diffTouched", () => {
     const second: Record<string, unknown> = {};
     first["next"] = second;
     second["next"] = first;
+
     expect(diffTouched({ cyclic: left }, { cyclic: first })).toStrictEqual([]);
     expect(diffTouched({ cyclic: first }, { cyclic: left })).toStrictEqual([]);
   });
@@ -92,6 +101,7 @@ describe("diffTouched", () => {
     const otherSecond: Record<string, unknown> = {};
     otherFirst["next"] = otherSecond;
     otherSecond["next"] = otherFirst;
+
     expect(diffTouched({ cyclic: first }, { cyclic: otherFirst })).toStrictEqual([]);
   });
 
@@ -102,12 +112,14 @@ describe("diffTouched", () => {
     const right: Record<string, unknown> = {};
     right["next"] = right;
     right["value"] = 2;
+
     expect(diffTouched({ cyclic: left }, { cyclic: right })).toStrictEqual(["cyclic"]);
   });
 
   it("稀疏数组按索引对称比较：空洞按 undefined，交换左右不改变结论", () => {
     const hole: unknown[] = [];
     hole.length = 1;
+
     expect(diffTouched({ x: hole }, { x: [42] })).toStrictEqual(["x"]);
     expect(diffTouched({ x: [42] }, { x: hole })).toStrictEqual(["x"]);
     expect(diffTouched({ x: hole }, { x: [undefined] })).toStrictEqual([]);
@@ -117,8 +129,10 @@ describe("diffTouched", () => {
   it("快照只认自有可枚举字段：原型链上的 toString 不是快照值", () => {
     expect(diffTouched({ toString: undefined }, {})).toStrictEqual([]);
     expect(diffTouched({ constructor: undefined }, {})).toStrictEqual([]);
+
     const inherited: Record<string, unknown> = {};
     Object.setPrototypeOf(inherited, { x: 1 });
+
     expect(diffTouched({ x: 1 }, inherited)).toStrictEqual(["x"]);
   });
 
@@ -135,12 +149,29 @@ describe("diffTouched", () => {
 
   it("对象键集统一按自有可枚举口径：非枚举属性两个方向都不算键", () => {
     const hybrid = Object.defineProperty({ y: 2 }, "x", { value: 1, enumerable: false });
+
     expect(diffTouched({ field: { x: 1 } }, { field: hybrid })).toStrictEqual(["field"]);
     expect(diffTouched({ field: hybrid }, { field: { x: 1 } })).toStrictEqual(["field"]);
+
     const hidden = Object.defineProperty({}, "x", { value: 1, enumerable: false });
+
     expect(diffTouched({ field: hidden }, { field: {} })).toStrictEqual([]);
     expect(diffTouched({ field: hidden }, { field: { x: 1 } })).toStrictEqual(["field"]);
     expect(diffTouched({ field: { x: 1 } }, { field: hidden })).toStrictEqual(["field"]);
+  });
+
+  it("判据看原型而不是 toStringTag：类实例按引用、带 tag 的普通记录仍按键比", () => {
+    class Box {
+      public value = 1;
+    }
+
+    // 两个内容相同的类实例不是「同一个表单值」：它们可能带内部槽，也可能带不可枚举状态，
+    // 逐键比较会把不同的实例判成没改。旧判据（`toString` 结果等于 `[object Object]`）在这里
+    // 返回 true，于是 `diffTouched` 认为没有改动。
+    expect(diffTouched({ box: new Box() }, { box: new Box() })).toStrictEqual(["box"]);
+    // 反方向：普通记录自带 `Symbol.toStringTag` 时旧判据把它踢出值域，退化成引用比较，
+    // 于是内容相同的两份记录被当成改动。
+    expect(diffTouched({ tagged: tagged(1) }, { tagged: tagged(1) })).toStrictEqual([]);
   });
 
   it("值域外的对象只按引用比较：不同 Date/Map/Set 不静默判等", () => {
@@ -151,12 +182,15 @@ describe("diffTouched", () => {
       diffTouched({ index: new Map([["a", 1]]) }, { index: new Map([["a", 2]]) }),
     ).toStrictEqual(["index"]);
     expect(diffTouched({ tags: new Set([1]) }, { tags: new Set([2]) })).toStrictEqual(["tags"]);
+
     const same = new Date(2020, 1, 1);
+
     expect(diffTouched({ at: same }, { at: same })).toStrictEqual([]);
   });
 
   it("共享子对象与内容相同的独立子对象仍判等", () => {
     const shared: Record<string, unknown> = { level: 1 };
+
     expect(
       diffTouched({ field: [shared, shared] }, { field: [{ level: 1 }, { level: 1 }] }),
     ).toStrictEqual([]);
@@ -172,6 +206,7 @@ describe("diffTouched", () => {
       left = { nested: left };
       right = { nested: right };
     }
+
     expect(diffTouched({ root: left }, { root: right })).toStrictEqual([]);
   });
 });
@@ -191,10 +226,12 @@ describe("formValueEquals（公开入口）", () => {
   it("bigint 与循环引用都不抛", () => {
     expect(formValueEquals(1n, 1n)).toBe(true);
     expect(formValueEquals(1n, 2n)).toBe(false);
+
     const left: Record<string, unknown> = {};
     const right: Record<string, unknown> = {};
     left["self"] = left;
     right["self"] = right;
+
     expect(formValueEquals(left, right)).toBe(true);
   });
 

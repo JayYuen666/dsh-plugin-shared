@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
+import { throwRaw } from "./raw-throw.ts";
 import { buildHostEntries } from "../lib/build-host.ts";
 import {
   buildClientArtifacts as buildClientArtifactsRaw,
@@ -18,6 +20,7 @@ import {
   clientExternalPredicate,
   clientReactGuard,
   collapseStorePaths,
+  jsStringLiteral,
   REACT_RUNTIME_MODULES,
 } from "../lib/build-client.ts";
 import { parseAst } from "rolldown/parseAst";
@@ -88,6 +91,7 @@ interface RolldownOptionsView {
   resolve?: { extensions: string[] };
   external?: readonly RegExp[];
   plugins?: readonly unknown[];
+  treeshake?: { moduleSideEffects?: readonly { test?: unknown; external?: boolean }[] };
 }
 
 /** 一次 rolldown 调用的记录。 */
@@ -109,6 +113,11 @@ interface StubPlan {
   readonly outputs: readonly (readonly OutputItem[])[];
   readonly generateError?: Error;
   readonly closeError?: Error;
+  /** 逐次调用的 generate 失败（按调用序取用；缺项表示这一次成功）。`string` 一档专门用于
+   *  「构建器抛了非 Error」这条被测形状：artifactsOf 必须把它包成 Error 再上抛。 */
+  readonly generateFailures?: readonly (Error | string | undefined)[];
+  /** 逐次调用的 generate 延迟毫秒（按调用序取用；缺项表示不延迟）。 */
+  readonly generateDelaysMs?: readonly number[];
 }
 
 /**
@@ -160,6 +169,11 @@ function reactGuardOf(call: RolldownCall): (id: string) => unknown {
   return plugin.resolveId.handler;
 }
 
+/** 让出一个宏任务：多入口并发用例用它在两路径之间排一次先后。 */
+async function waitMs(ms: number): Promise<void> {
+  await sleep(ms);
+}
+
 /**
  * 造一个记录型的 rolldown stub。
  * @param plan - 行为配置
@@ -185,8 +199,14 @@ function stubRolldown(plan: StubPlan): { factory: RolldownFactory; calls: Rolldo
         dynamicImportInCjs?: boolean;
       }) => {
         call.generateOptions = generateOptions;
-        if (plan.generateError !== undefined) {
-          throw plan.generateError;
+        const delay = plan.generateDelaysMs?.[index] ?? 0;
+        if (delay > 0) {
+          await waitMs(delay);
+        }
+        const failure = plan.generateFailures?.[index] ?? plan.generateError;
+        if (failure !== undefined) {
+          // 「构建器抛了非 Error」正是本 stub 的一项被测形状，不能先包成 Error。
+          throwRaw(failure);
         }
         const output = plan.outputs[Math.min(index, plan.outputs.length - 1)] ?? [];
         return { output };
@@ -203,8 +223,14 @@ function stubRolldown(plan: StubPlan): { factory: RolldownFactory; calls: Rolldo
   return { factory, calls };
 }
 
+/** 一个最小可用的 chunk 正文；默认参数与两处坏形状用例共用这一份，别各写一遍。 */
+const EMPTY_CHUNK_CODE = "export {};";
+
 /** 一个最小可用的 entry chunk。 */
-function chunkOf(code = "export {};", moduleIds: readonly string[] = [...MODULE_IDS]): OutputItem {
+function chunkOf(
+  code = EMPTY_CHUNK_CODE,
+  moduleIds: readonly string[] = [...MODULE_IDS],
+): OutputItem {
   return { type: "chunk", fileName: "entry.js", isEntry: true, code, moduleIds };
 }
 
@@ -227,6 +253,13 @@ const HOST_ENTRIES: readonly HostEntry[] = [
   { source: HOST_ENTRY_SOURCE, output: "host.js", header: HOST_HEADER },
 ];
 
+/** 第二个入口的源与产物名（两条多入口用例共用，避免同一字面量散落多处）。 */
+const SECOND_SOURCE = "settings-host.ts";
+const SECOND_OUTPUT = "settings.js";
+
+/** 并发构建用例里的第二个入口：与主入口并存、产物落 settings.js。 */
+const SLOW_ENTRY: HostEntry = { source: SECOND_SOURCE, output: SECOND_OUTPUT, header: HOST_HEADER };
+
 /** 造一条带 pnpm store 段的 region 行（sep 用 Windows 反斜杠形态）。 */
 function storeLine(prefix: string, sep: string): string {
   return `//#region ${prefix}node_modules${sep}.pnpm${sep}@scope+pkg@1.0.0_h1${sep}node_modules${sep}@scope/pkg/lib/a.js`;
@@ -238,6 +271,27 @@ async function cleanup(...roots: readonly string[]): Promise<void> {
 }
 
 describe("buildHostEntries", () => {
+  // header 缺行尾换行时，正文会被拼进那行 `// GENERATED` 注释里：产物仍是合法 JS、构建
+  // exit 0，但一个导出都没有——只有把它装进宿主才发现。这条把它收在开跑之前。
+  it("header 不带行尾换行时点名失败，不产出空壳产物", async () => {
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildHostEntries({
+          root,
+          rolldown: factory,
+          entries: [{ source: HOST_ENTRY_SOURCE, output: "host.js", header: "// GENERATED" }],
+        }),
+        /header 必须以行尾换行结尾/u,
+      );
+      // 校验必须在构建之前：跑过一次 rolldown 才报错，多入口时会先白写一份产物。
+      assert.equal(calls.length, 0);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
   it("单入口：产物 = 头 + 原正文；选项按缺省值（compress-only）下发且不做文本后处理", async () => {
     const { factory, calls } = stubRolldown({
       outputs: [[chunkOf("// ../lib/a.ts\nexport {};")]],
@@ -264,7 +318,6 @@ describe("buildHostEntries", () => {
         minify: { compress: true, mangle: false },
         comments: LEGAL_COMMENTS,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
       assert.equal(call.closed, true);
     } finally {
@@ -366,6 +419,166 @@ describe("buildHostEntries", () => {
     }
   });
 
+  it("inline 子路径的后代也一起内联（排除项按路径段前缀判）", async () => {
+    // 只写 `$?` 时登记 `…/tool` 之后 `…/tool/x` 仍被外置：同一条子路径树里一半模块内联、
+    // 一半 external，模块级状态被复制成两份，而构建照旧成功。
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await buildHostEntries({
+        root,
+        rolldown: factory,
+        entries: HOST_ENTRIES,
+        inline: [SHARED_TOOL],
+      });
+      const call = soleCall(calls);
+      assert.equal(externalMatches(call, `${SHARED_TOOL}/internal-helper`), false);
+      // 同名前缀的兄弟说明符仍是另一个子路径，不能被顺手一起放行。
+      assert.equal(externalMatches(call, `${SHARED_TOOL}Extra`), true);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("entries 为空时拒绝，不把「一份产物都没写」读成成功", async () => {
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildHostEntries({ root, rolldown: factory, entries: [] }),
+        /entries 为空/u,
+      );
+      assert.equal(calls.length, 0);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("入口表的 source 或 output 撞车时开跑前点名失败", async () => {
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    const duplicateOutput = [
+      { source: "a.ts", output: "same.js", header: HOST_HEADER },
+      { source: "b.ts", output: "same.js", header: HOST_HEADER },
+    ];
+    const duplicateSource = [
+      { source: "a.ts", output: "one.js", header: HOST_HEADER },
+      { source: "a.ts", output: "two.js", header: HOST_HEADER },
+    ];
+    try {
+      await assert.rejects(
+        buildHostEntries({ root, rolldown: factory, entries: duplicateOutput }),
+        /重复/u,
+      );
+      await assert.rejects(
+        buildHostEntries({ root, rolldown: factory, entries: duplicateSource }),
+        /重复/u,
+      );
+      assert.equal(calls.length, 0);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("sharedPackage 可覆盖：改名后工具面的副作用规则跟着走", async () => {
+    // 写死包名时改名即静默失效——规则谁都不命中，产物里多出空导入而构建 exit 0。
+    const RENAMED = "@jayyuen66/shared-fork";
+    const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot({ ...BASE_MANIFEST, dependencies: { [RENAMED]: "1.0.0" } });
+    try {
+      await buildHostEntries({
+        root,
+        rolldown: factory,
+        entries: HOST_ENTRIES,
+        sharedPackage: RENAMED,
+        inline: [`${RENAMED}/tool`],
+      });
+      const call = soleCall(calls);
+      assert.equal(externalMatches(call, `${RENAMED}/tool`), false);
+      assert.equal(externalMatches(call, `${RENAMED}/client`), true);
+      // tree shaking 那张副作用表同样跟着改：只外置的是 /tool，/client 不能被当成无副作用。
+      const rule = call.options.treeshake?.moduleSideEffects?.[0];
+      assert.ok(rule?.test instanceof RegExp, "副作用规则应为正则");
+      assert.equal(rule.test.test(`${RENAMED}/tool`), true);
+      assert.equal(rule.test.test(`${RENAMED}/internal/tool/x`), true);
+      assert.equal(rule.test.test(`${RENAMED}/client`), false);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("多入口里有一条失败时，成功的那些也各自关掉自己的 bundle", async () => {
+    // Promise.all 在首个拒绝时就返回，另一条仍在构建的 bundle 不会被等待、close 也还没跑到。
+    // 让**第二条**失败而第一条慢一点成功：快的那条恰好是失败项，旧实现会先把 Promise.all 拒掉。
+    const slowBoom = new Error("慢入口构建失败");
+    const { factory, calls } = stubRolldown({
+      outputs: [[chunkOf()], [chunkOf()]],
+      generateFailures: [undefined, slowBoom],
+      generateDelaysMs: [30, 0],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildHostEntries({
+          root,
+          rolldown: factory,
+          entries: [...HOST_ENTRIES, SLOW_ENTRY],
+        }),
+        /慢入口构建失败/u,
+      );
+      // 成功那一份必须已经 close；失败那一份在 catch 分支里走 closeQuietly。
+      assert.equal(calls.length, 2);
+      assert.equal(calls[0]?.closed, true);
+      assert.equal(calls[1]?.closed, true);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("多条同时失败时只上抛第一条错因，后面的连坐不串进信息里", async () => {
+    // 多入口同时坏掉时，第二条多半是同一根因的连坐；两条都串上去只会把真因埋掉一半。
+    const first = new Error("第一条错因");
+    const second = new Error("第二条错因");
+    const { factory, calls } = stubRolldown({
+      outputs: [[chunkOf()], [chunkOf()]],
+      generateFailures: [first, second],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      const failure = await buildHostEntries({
+        root,
+        rolldown: factory,
+        entries: [...HOST_ENTRIES, SLOW_ENTRY],
+      }).catch((error: unknown) => error);
+      assert.equal(failure, first, "上抛的必须是入口表里最前面那条错因本身");
+      assert.equal(calls.length, 2, "第二条也要跑到自己的出口（allSettled，不是 all）");
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("构建器抛的不是 Error：包成 Error 再上抛，不把裸值丢给调用方", async () => {
+    // 第三方构建器偶尔 throw 字符串；直接上抛会让调用方的 catch (error) 拿到非 Error，
+    // 于是 error.message / error.stack 全落空，栈也断在这里。
+    const { factory } = stubRolldown({
+      outputs: [[chunkOf()]],
+      generateFailures: ["裸字符串错因"],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildHostEntries({ root, rolldown: factory, entries: HOST_ENTRIES }),
+        (error: unknown) => {
+          assert.ok(error instanceof Error, "上抛的必须已经是 Error");
+          assert.equal(error.message, "裸字符串错因");
+          return true;
+        },
+      );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
   it("inline 未声明：构建前立即拒绝，不退化成整包仍 external", async () => {
     const UNDECLARED_INLINE = "@jayyuen66/not-a-dependency/tool";
     const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
@@ -436,16 +649,13 @@ describe("buildHostEntries", () => {
       const artifacts = await buildHostEntries({
         root,
         rolldown: factory,
-        entries: [
-          ...HOST_ENTRIES,
-          { source: "settings-host.ts", output: "settings.js", header: "// h2\n" },
-        ],
+        entries: [...HOST_ENTRIES, { ...SLOW_ENTRY, header: "// h2\n" }],
       });
       assert.equal(calls.length, 2);
-      assert.equal(calls[1]?.options.input, path.join(root, "settings-host.ts"));
+      assert.equal(calls[1]?.options.input, path.join(root, SECOND_SOURCE));
       assert.deepEqual(
         artifacts.map((artifact) => artifact.output),
-        ["host.js", "settings.js"],
+        ["host.js", SECOND_OUTPUT],
       );
     } finally {
       await cleanup(root);
@@ -465,7 +675,6 @@ describe("buildHostEntries", () => {
         minify: { compress: true, mangle: false },
         comments: LEGAL_COMMENTS,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
     } finally {
       await cleanup(root);
@@ -503,14 +712,12 @@ describe("buildHostEntries", () => {
         minify: true,
         comments: LEGAL_COMMENTS,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
       // 显式 comments: true 是调用方的明确要求：保持旧行为，省略这个键（rolldown 缺省全留）。
       assert.deepEqual(soleCall(bothGiven.calls).generateOptions, {
         format: "esm",
         minify: true,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
       const { resolve, plugins } = soleCall(extensionsAndPlugins.calls).options;
       assert.deepEqual(resolve?.extensions, [".ts", ".json"]);
@@ -538,7 +745,6 @@ describe("buildHostEntries", () => {
         minify: { compress: true, mangle: false },
         comments: LEGAL_COMMENTS,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
     } finally {
       await cleanup(root);
@@ -562,7 +768,6 @@ describe("buildHostEntries", () => {
         minify: true,
         comments: false,
         codeSplitting: false,
-        dynamicImportInCjs: false,
       });
     } finally {
       await cleanup(root);
@@ -578,6 +783,13 @@ describe("buildHostEntries", () => {
     });
     const stringTable = await fixtureRoot({ ...BASE_MANIFEST, dependencies: "not-an-object" });
     const empty = await fixtureRoot({ name: FIXTURE_NAME });
+    // 三段都在、但一段是空表：诊断要逐段报「是空表」，而不是笼统一句「集合为空」。
+    const emptyTables = await fixtureRoot({
+      name: FIXTURE_NAME,
+      dependencies: {},
+      peerDependencies: {},
+      optionalDependencies: {},
+    });
     try {
       await assert.rejects(
         buildHostEntries({ root: arrayTable, rolldown: stub.factory, entries: HOST_ENTRIES }),
@@ -589,14 +801,19 @@ describe("buildHostEntries", () => {
       );
       await assert.rejects(
         buildHostEntries({ root: badValue, rolldown: stub.factory, entries: HOST_ENTRIES }),
-        /不是字符串范围/u,
+        /不是字符串形式的版本声明/u,
       );
       await assert.rejects(
         buildHostEntries({ root: empty, rolldown: stub.factory, entries: HOST_ENTRIES }),
         /外部化集合为空/u,
       );
+      // 三段存在但都是空表：每段都报「是空表」，缺的段才报「缺席」。
+      await assert.rejects(
+        buildHostEntries({ root: emptyTables, rolldown: stub.factory, entries: HOST_ENTRIES }),
+        /外部化集合为空（dependencies 是空表、peerDependencies 是空表、optionalDependencies 是空表）/u,
+      );
     } finally {
-      await cleanup(arrayTable, stringTable, badValue, empty);
+      await cleanup(arrayTable, stringTable, badValue, empty, emptyTables);
     }
   });
 
@@ -778,7 +995,7 @@ describe("buildClientBundle", () => {
     const { factory } = stubRolldown({ outputs: [[chunkOf(ENTRY_BODY)]] });
     const root = await fixtureRoot(BASE_MANIFEST);
     const stylesheetPath = 'src/client/"quoted".css';
-    const css = '.dsu-x::before{content:"quoted";}\npath:"C:\\\\tmp";\u2028\u2029';
+    const css = '.dsu-x::before{content:"</script>";}\npath:"C:\\\\tmp";\u2028\u2029';
     const secondPath = "src/client/second.css";
     const secondCss = ".second{display:block}";
     let produced = 0;
@@ -820,9 +1037,66 @@ describe("buildClientBundle", () => {
       assert.equal(sheets[stylesheetPath]?.text(), css);
       assert.equal(sheets[secondPath]?.text(), secondCss);
       assert.equal(produced, 1);
+      // 脚本闭合与行分隔符必须以转义形态出现，运行期值不变（上面的 round-trip 已证）。
+      assert.ok(!out.includes("</script"));
+      assert.ok(!out.includes("\u2028"));
+      assert.ok(!out.includes("\u2029"));
+      assert.ok(out.includes(String.raw`\u2028`));
+      assert.ok(out.includes(String.raw`\u2029`));
     } finally {
       await cleanup(root);
     }
+  });
+
+  it("样式路径用计算键落成自有属性：__proto__ 不会把样式静默吞掉", async () => {
+    const { factory } = stubRolldown({ outputs: [[chunkOf(ENTRY_BODY)]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    const protoPath = "__proto__";
+    try {
+      const out = await buildClientBundle({
+        root,
+        rolldown: factory,
+        header: HEADER,
+        // 形状刻意用各包 build-client 里由文件路径派生的那种：带斜杠与引号的包内路径。
+        stylesheets: { [protoPath]: { text: () => ".x{color:red}" } },
+      });
+      interface Registration {
+        readonly meta?: () => {
+          readonly stylesheets?: Readonly<Record<string, { readonly text: () => string }>>;
+        };
+      }
+      let registration: Registration | undefined;
+      runInNewContext(out, {
+        window: {
+          __ModuleLoader__: {
+            load(value: Registration): void {
+              registration = value;
+            },
+          },
+        },
+      });
+      const sheets = registration?.meta?.().stylesheets;
+      assert.ok(sheets !== undefined);
+      // 静态键形态下这里会是 Object.prototype（原型被设成样式描述），自有属性一个都没有。
+      assert.equal(Object.hasOwn(sheets, protoPath), true);
+      assert.equal(sheets[protoPath]?.text(), ".x{color:red}");
+      // 静态键形态下原型会被设成那份样式描述（自带 text 方法）；计算键形态下原型仍是
+      // 普通对象。跨 realm 比不了 Object.prototype 的身份，就按原型上有没有 text 判。
+      const prototype: unknown = Object.getPrototypeOf(sheets);
+      assert.ok(typeof prototype === "object" && prototype !== null);
+      assert.equal(Object.hasOwn(prototype, "text"), false);
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("jsStringLiteral 同时处理引号、反斜杠与脚本闭合字符", () => {
+    const value = '</script><b>\u2028\u2029"\\\n\t';
+    const literal = jsStringLiteral(value);
+    assert.ok(!literal.includes("</script"));
+    assert.ok(!literal.includes("\u2028"));
+    assert.ok(!literal.includes("\u2029"));
+    assert.equal(JSON.parse(literal), value);
   });
 
   it("外置：非 react 说明符按包名边界外置，react 家族交给 resolveId 守卫", async () => {
@@ -958,7 +1232,7 @@ describe("buildClientBundle", () => {
   });
 
   it("store 路径折叠（collapseStorePaths）：相对前缀、反斜杠与中段形态都折到 node_modules/ 一层", async () => {
-    const code = [storeLine("../../", "/"), storeLine("", "\\"), "export {};"].join("\n");
+    const code = [storeLine("../../", "/"), storeLine("", "\\"), EMPTY_CHUNK_CODE].join("\n");
     const { factory } = stubRolldown({ outputs: [[chunkOf(code)]] });
     const root = await fixtureRoot(BASE_MANIFEST);
     try {
@@ -1013,6 +1287,12 @@ describe("buildClientBundle", () => {
   it("collapseStorePaths 单测：非注释行携带 .pnpm 串仍然判红（兜底不因扩大范围放松）", () => {
     assert.throws(
       () => collapseStorePaths("const p = 'node_modules/.pnpm/x@1/node_modules/x';"),
+      /未折叠/u,
+    );
+    // 反斜杠形态同一判据：归一化只发生在命中注释行主正则的行上，兜底若只认正斜杠，
+    // 主正则漏掉一行时兜底会跟着一起漏（两条判据共享同一个形状假设）。
+    assert.throws(
+      () => collapseStorePaths(String.raw`const p = "node_modules\.pnpm\x@1\node_modules\x";`),
       /未折叠/u,
     );
   });
@@ -1330,6 +1610,30 @@ describe("buildClientArtifacts", () => {
     }
   });
 
+  it("chunk 产物名大小写变体撞保留名：构建期失败（宿主侧规则不带 i 标志）", async () => {
+    // CLIENT_CHUNK_FILE 带 i 标志，CLIENT.NODE.CHARTS.JS 能过文件名那道规则；宿主侧的
+    // 同名正则**不带** i，而 macOS/Windows 落盘后正好变成宿主明确不提供的 client.node.*。
+    const { factory } = stubRolldown({ outputs: [[chunkOf()]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await Promise.all(
+        ["CLIENT.NODE.CHARTS.JS", "Client.Node.js"].map((fileName) =>
+          assert.rejects(
+            buildClientArtifacts({
+              root,
+              rolldown: factory,
+              header: HEADER,
+              chunks: [{ source: CHUNK_SOURCE, fileName }],
+            }),
+            /撞上 Node 客户端入口的保留名/u,
+          ),
+        ),
+      );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
   it("同一产物名声明两次：构建期失败", async () => {
     const { factory } = stubRolldown({ outputs: [[chunkOf()]] });
     const root = await fixtureRoot(BASE_MANIFEST);
@@ -1509,6 +1813,69 @@ describe("buildClientArtifacts", () => {
     }
   });
 
+  it("chunk 之间互相声明 deps 成环：构建期失败并点名整条环路", async () => {
+    // 二元环最狠：chunkDepsOf 只挡自指，A→B 与 B→A 都合法；而宿主在运行 B 的 factory
+    // 之前才注册它声明的 deps，注册 B 时 A 尚未注册，那条同步 require 一定加载期 miss。
+    const { factory } = stubRolldown({
+      outputs: [
+        [chunkOf(ENTRY_ASKS_CHUNK)],
+        [chunkOf(`const detail = require("${DETAIL_SPEC}");`)],
+        [chunkOf(`const chart = require("${CHUNK_SPEC}");`)],
+      ],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildClientArtifacts({
+          root,
+          rolldown: factory,
+          header: HEADER,
+          chunks: [
+            { source: CHUNK_SOURCE, fileName: CHUNK_FILE, deps: [DETAIL_SPEC] },
+            { source: DETAIL_SOURCE, fileName: DETAIL_FILE, deps: [CHUNK_SPEC] },
+          ],
+        }),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /产物依赖图成环/u);
+          // 报错要能直接定位：环上的两个文件名都得出现，且箭头把方向说清。
+          assert.match(
+            error.message,
+            /client\.charts\.js → client\.detail\.js → client\.charts\.js/u,
+          );
+          return true;
+        },
+      );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("入口不可能进入环：chunk 依赖入口这一点被形状校验先拒", async () => {
+    // 入口侧只有 entryDeps（必须指向 chunk），chunk 侧只有 deps（也必须指向 chunk），
+    // 所以「入口 ↔ chunk」的二元环在类型层就写不出来。唯一想写出它的姿势是把入口名当
+    // chunk 依赖，那一步先撞 chunkDepsOf 的形状校验——环判据永远不应该被走到这里，
+    // 这条用例钉的是「构造不出这种图」，而不是「环判据认不出它」。
+    const { factory } = stubRolldown({
+      outputs: [[chunkOf(`const chart = require("${CHUNK_SPEC}");`)], [chunkOf(CHUNK_BODY)]],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildClientArtifacts({
+          root,
+          rolldown: factory,
+          header: HEADER,
+          entryDeps: [CHUNK_SPEC],
+          chunks: [{ source: CHUNK_SOURCE, fileName: CHUNK_FILE, deps: ["./client.js"] }],
+        }),
+        /不是本包的 chunk 说明符/u,
+      );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
   it("entryDeps 让入口同步 require 已声明的 chunk", async () => {
     const { factory } = stubRolldown({
       outputs: [[chunkOf(`const chart = require("${CHUNK_SPEC}");`)], [chunkOf(CHUNK_BODY)]],
@@ -1592,6 +1959,31 @@ describe("buildClientArtifacts", () => {
         artifacts.map((artifact) => artifact.fileName),
         ["client.js", CHUNK_FILE, "client.detail.js"],
       );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("样式只挂在入口的 meta 上：chunk 产物不再各存一份 CSS", async () => {
+    const { factory } = stubRolldown({
+      outputs: [[chunkOf(ENTRY_ASKS_CHUNK)], [chunkOf(CHUNK_BODY)]],
+    });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    const css = ".dsu-only-once{color:red}";
+    try {
+      const artifacts = await buildClientArtifacts({
+        root,
+        rolldown: factory,
+        header: HEADER,
+        stylesheets: { "src/client/card-ui.css": { text: () => css } },
+        chunks: [{ source: CHUNK_SOURCE, fileName: CHUNK_FILE }],
+      });
+      assert.equal(artifacts.length, 2);
+      // 入口带一份 meta；chunk 侧不挂。宿主的 DocumentStyles 按 ownerId 分组收集样式，
+      // 同一个包的所有 record 共享 ownerId，入口那一份就够。
+      assert.equal(artifacts[0]?.text.includes(css), true);
+      assert.equal(artifacts[1]?.text.includes(css), false);
+      assert.equal(artifacts[1].text.includes("meta: () =>"), false);
     } finally {
       await cleanup(root);
     }
@@ -1747,6 +2139,22 @@ describe("buildClientArtifacts", () => {
       await assert.rejects(
         buildClientBundle({ root, rolldown: factory, header: HEADER }),
         /非字面 require\.async\(\.\.\.\)/u,
+      );
+    } finally {
+      await cleanup(root);
+    }
+  });
+
+  it("require[<非字面量>]：构建期失败（属性名在运行期才算出来）", async () => {
+    // 这一档以前从三条判据里同时消失：既不算静态 require，也不算 require.async，
+    // 于是 require[k]("./client.ghost.js") 能引用未声明的 chunk 而构建全绿。
+    const body = 'const k = "async"; module.exports = () => require[k]("./client.ghost.js");';
+    const { factory } = stubRolldown({ outputs: [[chunkOf(body)]] });
+    const root = await fixtureRoot(BASE_MANIFEST);
+    try {
+      await assert.rejects(
+        buildClientBundle({ root, rolldown: factory, header: HEADER }),
+        /require\[<非字面量>\]\(\.\.\.\)/u,
       );
     } finally {
       await cleanup(root);

@@ -10,11 +10,18 @@ import {
   sessionWorkingDirectory,
 } from "../lib/session-cwd.ts";
 
+/** 造一个只有 header.cwd 快照、ctx 可任意替换的 agent 形状。 */
+function withCwd(ctx: unknown): { session: { header: { cwd: string } }; ctx: unknown } {
+  return { session: { header: { cwd: "/snapshot" } }, ctx };
+}
+
 describe("working directory guards", () => {
   it("宽松判据允许 get 缺席，严格判据要求 get 在场", () => {
     expect(isWorkingDirectory({})).toBe(true);
     expect(isWorkingDirectoryService({})).toBe(false);
+
     const service = { get: () => "/live" };
+
     expect(isWorkingDirectory(service)).toBe(true);
     expect(isWorkingDirectoryService(service)).toBe(true);
     expect(isWorkingDirectoryService({ get: 1 })).toBe(false);
@@ -35,6 +42,7 @@ describe("sessionWorkingDirectory", () => {
         get: (name: string) => (name === "workingDirectory" ? { get: () => "/live" } : undefined),
       },
     };
+
     expect(sessionWorkingDirectory(agent)).toBe("/live");
   });
 
@@ -59,8 +67,36 @@ describe("sessionWorkingDirectory", () => {
         session: { header: { cwd: "/snapshot" } },
         ctx: { get: () => ({ get: () => live }) },
       };
+
       expect(sessionWorkingDirectory(agent)).toBe("/snapshot");
     }
+  });
+
+  it("ctx.get 不是函数、或自身抛错时回落 header.cwd，异常不漏出", () => {
+    // `?.()` 只挡 null/undefined：get 写成非函数、或服务已 dispose 后抛错，
+    // 都会让整条读取炸掉，而现网只应看到「活目录取不到，用建会话时的快照」。
+    expect(sessionWorkingDirectory(withCwd({ get: 1 }))).toBe("/snapshot");
+    expect(
+      sessionWorkingDirectory(
+        withCwd({
+          get: () => {
+            throw new Error("服务已 dispose");
+          },
+        }),
+      ),
+    ).toBe("/snapshot");
+    // 服务对象在，`get` 自己抛错时同样回落到快照。
+    expect(
+      sessionWorkingDirectory(
+        withCwd({
+          get: () => ({
+            get: () => {
+              throw new Error("活目录读取抛错");
+            },
+          }),
+        }),
+      ),
+    ).toBe("/snapshot");
   });
 
   it("header.cwd 缺失或非字符串时 undefined", () => {

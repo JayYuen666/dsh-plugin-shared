@@ -77,6 +77,22 @@ describe("markRemote", () => {
     assert.deepEqual(markedNames(instanceOf(mistyped)), ["ghost"]);
   });
 
+  it("只取自有属性的值，不执行原型上的同名 getter", () => {
+    // Reflect.get 会沿原型链读，并把原型上的 getter 以 this = prototype 执行一遍；
+    // 标记一个方法名不该有这种副作用。
+    let invoked = 0;
+    const inherited = {
+      get inheritedMethod(): () => string {
+        invoked += 1;
+        return () => "x";
+      },
+    };
+    const proto: object = Object.create(inherited) as object;
+    markRemote(proto, "inheritedMethod");
+    assert.equal(invoked, 0, "原型上的 getter 不得被标记动作触发");
+    assert.deepEqual(markedNames(instanceOf(proto)), ["inheritedMethod"]);
+  });
+
   it("同一原型上重复标记同一枚方法是幂等的", () => {
     const repeat = {
       alpha(): number {
@@ -94,9 +110,13 @@ describe("markRemote", () => {
         super(ctx, "probeRealService");
       }
 
-      // oxlint-disable-next-line eslint/class-methods-use-this -- 本用例只验「真子类也能被标记」，方法体本身没有语义
+      // 被标记的是「这个方法」，方法体内容无关；让它读一次实例字段，既证明标记落在真实方法上，
+      // 又不触发 `class-methods-use-this`——把方法改成箭头函数会更糟：箭头函数是实例字段，
+      // `markRemote` 只认原型上的自有方法，用例就测不到原来那条路径了。
+      private readonly label = "pong";
+
       public ping(): string {
-        return "pong";
+        return this.label;
       }
     }
     markRemote(RealService.prototype, "ping");

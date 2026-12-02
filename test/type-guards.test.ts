@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import { messagesFor } from "../lib/locale.ts";
 import type { MessagesCatalog } from "../lib/locale.ts";
+import type { CardDraft } from "../lib/card-ui/draft.ts";
 
 // 消费方的标准写法：interface + readonly。映射类型约束必须对它成立——
 // extends Record<string, string> 会在这里失败（interface 拿不到隐式索引签名）。
@@ -40,3 +41,26 @@ export const rejectsNonStringValue = messagesFor({ zh: { a: 1 }, en: { a: "x" } 
 
 // @ts-expect-error 键集绑 Locale：少一门语言必须被拒（防止有人改回二元分派）。
 export const rejectsMissingLocale = messagesFor({ zh: { a: "你好" } }, "en");
+
+// 草稿层的类型诚实性：touched 是**稀疏**的（只含碰过的键），所以点号读出来的值
+// 可能是 undefined，setField 也不接受与字段值域不符的值。这两条一起钉住——
+// 只钉一条的话，把 touched 改回 Draft（谎称满的）仍会有一条通过。
+//
+// 正向那一侧不在这里写：test/card-draft.test.ts 的八条行为用例都是正向的。
+declare const draft: CardDraft<{ port: number }>;
+
+// 放在函数体里而不是模块顶层：顶层 export const 会被真的求值（happy-dom 里 `draft` 是
+// `declare` 的，运行期不存在，于是整个测试文件当场 ReferenceError）；函数体只由 tsc 看，
+// 用例从不调用它们。
+
+/** 负向断言：点号读草稿字段必须编不过。 */
+export function rejectsDottedDraftRead(): unknown {
+  // @ts-expect-error touched 是 Partial<Draft>：port 可能没有键，点号读必须编不过。
+  return draft.touched.port.toFixed(0);
+}
+
+/** 负向断言：setField 写错值域必须编不过。 */
+export function rejectsWrongDraftValue(): void {
+  // @ts-expect-error setField 的键值由同一个 K 关联：port 的值域是 number，写 string 必须被拒。
+  draft.setField("port", "abc");
+}

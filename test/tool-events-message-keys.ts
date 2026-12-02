@@ -17,5 +17,11 @@ type IsError = ToolResultMessage["isError"];
 /** 外层的 `source.callId` 必须仍是字符串（官方 `ToolCallId`，运行期就是 string）。 */
 export type SourceCallIdIsString = Assert<SourceCallId extends string ? true : false>;
 
-/** `isError` 必须仍是“可选 boolean”；缺省按成功、非布尔按坏形状是 shared 的读法前提。 */
-export type IsErrorIsOptionalBoolean = Assert<IsError extends boolean | undefined ? true : false>;
+/** `isError` 必须是 boolean 与 undefined 的并集——不是「能赋给 `boolean | undefined` 就算」。
+ *
+ * 旧写法 `Assert<IsError extends boolean | undefined ? true : false>` 只能排除「多出 string 这类」，
+ * **判不出可选性**：官方哪天把它改成必填 `boolean`，`boolean extends boolean | undefined` 仍为真，
+ * 这条断言照绿，而 shared 的读法前提（缺省即成功）已经作废。两端都要钉： */
+export type IsErrorKeepsUndefined = Assert<undefined extends IsError ? true : false>;
+/** 另一端：它也不能变成 `unknown` / `any`（那会让 `undefined extends IsError` 为真却毫无约束）。 */
+export type IsErrorStaysBoolean = Assert<IsError extends boolean | undefined ? true : false>;

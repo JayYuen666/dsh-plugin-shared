@@ -11,10 +11,11 @@
 // 不命中——那时漏改的 `.ts` 引入必须被这道检查报出来，而不是就这么发布出去。
 // `rewriteRelativeImportExtensions` 的主战场是 JS 产物，声明阶段是否同步重写取决于
 // tsc 的版本行为，不能依赖它。
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { maskNonCode } from "./lib/build-artifacts.ts";
-import { canonicalizeDeclarationSpecifiers } from "./lib/build-types.ts";
+import { canonicalizeDeclarationSpecifiers, listDeclarations } from "./lib/build-types.ts";
+import { isEnoent } from "./lib/errors.ts";
 
 const typesDir = path.join(import.meta.dirname, "dist", "types");
 
@@ -23,21 +24,30 @@ const typesDir = path.join(import.meta.dirname, "dist", "types");
 const RESIDUAL_SPECIFIER =
   /(?:from\s*|import\s*\(\s*)(?<quote>["'])(?<specifier>\.\.?\/[^"']*\.(?:ts|mts|cts))\k<quote>/gu;
 
-/** @returns 目录下全部 .d.ts 文件路径（含子目录），顺序无关 */
-async function declarationFiles(dir) {
-  const entries = await readdir(dir, { withFileTypes: true });
-  const own = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".d.ts"))
-    .map((entry) => path.join(dir, entry.name));
-  const nested = await Promise.all(
-    entries
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => declarationFiles(path.join(dir, entry.name))),
-  );
-  return [...own, ...nested.flat()];
+// 目录遍历复用 lib/build-types.ts 的 listDeclarations：本文件原先自己写了一份同形递归，
+// 两边的「哪些文件算声明」一旦漂移，改写面与校验面就会各看一份清单——漏改的文件正好绕过校验。
+// 它产出的是相对路径（`/` 分隔），这里立刻拼回绝对路径。
+// 目录整片缺失（先跑了 build-clean、或 tsc 那两步没跑）在此折成空清单：缺目录时 listDeclarations
+// 会抛 ENOENT，脚本只剩一条裸 Node 栈，读不出这是哪一步没产出。空清单一律走下面那条判红。
+// .catch(…) 换成 try/catch：catch 形参在上一种写法里必须挂一段行内 JSDoc 才不丢类型，
+// 而那段注释本身就撞 no-inline-comments。语义一样，两种失败形态分开写更直白。
+let found;
+try {
+  found = await listDeclarations(typesDir, "");
+} catch (error) {
+  if (!isEnoent(error)) {
+    throw error;
+  }
+  found = [];
 }
-
-const files = await declarationFiles(typesDir);
+const files = found.map((file) => path.join(typesDir, file));
+// 空清单不是「校验通过」：dist/types 一个 .d.ts 都没有时，下面那条 offenders 判据恒为空，
+// 于是脚本打印「校验通过」并退 0，而消费方拿到的是一个没有类型面的包。tsc 那两步写空、
+// 或输出目录被改名都会落到这一态，判据必须自己把它判红。
+if (files.length === 0) {
+  console.error(`dist/types 没有任何 .d.ts（${typesDir}）：tsc 那两步没产出声明，或输出目录被改名`);
+  process.exitCode = 1;
+}
 await Promise.all(
   files.map(async (file) => {
     const content = await readFile(file, "utf8");
@@ -75,6 +85,6 @@ if (offenders.length > 0) {
     }
   }
   process.exitCode = 1;
-} else {
+} else if (files.length > 0) {
   console.info("dist/types 声明说明符校验通过");
 }

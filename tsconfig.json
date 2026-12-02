@@ -4,6 +4,12 @@
 // 判 TS2591，并级联出 4 条 no-unsafe-*），而单源里的类型错误就没人检查了。
 {
   "extends": "./config/tsconfig.base.json",
+  // 基线刻意不写 types（写了就替 9 个消费仓决定全局类型面），本包自己要用 node 全局，
+  // 所以在这里补回来。代价是显式 types 会替换「全部 @types 自动包含」，本包 devDependencies
+  // 里的 @types/react、@types/react-dom 也得逐条列上——否则 lib/card-ui 的 React 类型整片丢。
+  "compilerOptions": {
+    "types": ["node", "react", "react-dom"]
+  },
   // 根级三条配置文件也收进来：它们经 definePackageConfig / definePluginConfig 用到 config/ 的
   // 类型面，不收进程序面时选项写错（例如 coverageInclude 拼错）不会被 tsc 报出来。
   "include": [

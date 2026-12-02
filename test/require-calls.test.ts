@@ -49,14 +49,33 @@ describe("collectRequireCalls", () => {
     assert.deepEqual(facts.asyncSpecifiers, []);
     assert.equal(facts.dynamicStaticCalls, 2);
     assert.equal(facts.dynamicAsyncCalls, 1);
+    assert.equal(facts.dynamicPropertyCalls, 0);
   });
 
-  it("require.resolve、计算属性与其它对象的 require 都不算 require 调用", () => {
+  it("require.resolve 与其它对象的 require 不算，但字面计算属性按 async 收", () => {
+    // `require["async"]` 与 `require.async` 运行期等价：只认点号等于给门禁开一个静默洞口。
+    // `require["resolve"]` 是反向的那一半：计算属性读得出名字、名字又不是 async 时，
+    // 它属于「无关调用」，不能因为「是计算属性」就一并算进 fail-closed 那一档。
     const facts = collectRequireCalls(
-      parse('require.resolve("z"); require["async"]("./q.js"); obj.require("w");'),
+      parse(
+        'require.resolve("z"); require["async"]("./q.js"); obj.require("w"); require["resolve"]("v");',
+      ),
     );
     assert.deepEqual(facts.staticSpecifiers, []);
-    assert.deepEqual(facts.asyncSpecifiers, []);
+    assert.deepEqual(facts.asyncSpecifiers, ["./q.js"]);
+    assert.equal(facts.dynamicStaticCalls, 0);
+    assert.equal(facts.dynamicAsyncCalls, 0);
+    assert.equal(facts.dynamicPropertyCalls, 0);
+  });
+
+  it("属性名不是字面量时 fail-closed：计入 dynamicPropertyCalls", () => {
+    // 这一档不能折进「无关调用」：运行期它可能就是 chunk 加载器，折进去等于让
+    // 「产物引用了未声明的 chunk」这条判据静默放行。
+    const facts = collectRequireCalls(
+      parse('const k = "async"; require[k]("./x.js"); require[`async`]("./y.js");'),
+    );
+    assert.deepEqual(facts.asyncSpecifiers, ["./y.js"]);
+    assert.equal(facts.dynamicPropertyCalls, 1);
     assert.equal(facts.dynamicStaticCalls, 0);
     assert.equal(facts.dynamicAsyncCalls, 0);
   });
@@ -91,6 +110,7 @@ describe("collectRequireCalls", () => {
     assert.deepEqual(facts.asyncSpecifiers, []);
     assert.equal(facts.dynamicStaticCalls, 7);
     assert.equal(facts.dynamicAsyncCalls, 0);
+    assert.equal(facts.dynamicPropertyCalls, 0);
   });
 
   it("撤销的 Proxy 不是 AST 节点：跳过而不是抛错", () => {
@@ -102,6 +122,7 @@ describe("collectRequireCalls", () => {
       dynamicStaticCalls: 0,
       asyncSpecifiers: [],
       dynamicAsyncCalls: 0,
+      dynamicPropertyCalls: 0,
     });
   });
 });

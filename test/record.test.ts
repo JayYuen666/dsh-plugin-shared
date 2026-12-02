@@ -146,6 +146,28 @@ describe("hasMethods（服务接口校验）", () => {
     assert.equal(isRecord({}), true);
   });
 
+  it("跨 realm 的普通对象也冒充不了：默认成员按它自己的原型根判定", () => {
+    // isRecord 明确接受外来 realm 的载荷（上一节那条承重用例），而写死本 realm 的
+    // `Object.prototype` 时，外来 `({})` 上的 toString 是**它那个 realm** 的函数，与本 realm
+    // 那一份不是同一个引用，身份判定失效 → 普通对象被判成服务。探针实测过：修复前
+    // hasMethods(foreign, ["toString"]) 为 true、本 realm 的 ({}) 为 false。
+    const foreign: unknown = runInNewContext("({ a: 1 })");
+    assert.equal(
+      hasMethods(foreign, ["toString"]),
+      false,
+      "外来 realm 的 Object.prototype.toString 同样是默认成员",
+    );
+    assert.equal(
+      hasMethods(foreign, ["constructor"]),
+      false,
+      "constructor 同理（每个 realm 各一份 Object）",
+    );
+    assert.equal(hasOptionalMethods(foreign, ["toString"]), false, "两条守卫共用同一条判据");
+    // 但外来 realm 上**真实重写**的实现照常可识别：判据是身份，不是「来自哪个 realm」。
+    const overwritten: unknown = runInNewContext("({ toString(){ return 'x'; } })");
+    assert.equal(hasMethods(overwritten, ["toString"]), true);
+  });
+
   it("原型链的默认成员（Object.prototype 一类）不算服务实现：普通对象冒充不了服务接口", () => {
     // 判断是身份（解析到的函数正是 Object.prototype 上那一个才排除），不是「在原型链上」：
     // 类/中间原型上的真实实现照常可识别，cordis 方法挂原型那条关键读取不受影响。
@@ -223,7 +245,7 @@ describe("hasOptionalMethods（允许缺席、出现则必须是函数）", () =
     assert.equal(hasOptionalMethods({}, ["constructor"]), false);
   });
 
-  it("原型上的真实实现可识别；抛错 getter 按缺席处理", () => {
+  it("原型上的真实实现可识别；抛错 getter 判否（坏服务不是缺席）", () => {
     const proto = { get: callable };
     assert.equal(hasOptionalMethods(Object.create(proto), ["get"]), true);
     const hostile = {
@@ -231,7 +253,23 @@ describe("hasOptionalMethods（允许缺席、出现则必须是函数）", () =
         throw new Error("探测期间抛错");
       },
     };
-    // 可选能力的语义：读不到就当缺席，不让探测本身把流程打断。
-    assert.equal(hasOptionalMethods(hostile, ["get"]), true);
+    // 「读取抛错」不等于「这一位没装」：`{ get: undefined }` 才是缺席（上面那条用例）。
+    // 抛错的服务连问都问不了，之后 `service.get?.()` 必然再抛一次，所以按判否处理。
+    assert.equal(hasOptionalMethods(hostile, ["get"]), false);
+  });
+
+  it("原型链上读不下去（抛错的 Proxy）时按「不是默认成员」继续判，异常不冒泡", () => {
+    // 走到 catch 的那条路：`getPrototypeOf` 陷阱抛错。拿不到原型根不等于「读到的成员是默认实现」，
+    // 所以判据退回「只看它是不是函数」——抛错本身不能把 hasMethods 变成抛错。
+    const opaque = new Proxy(
+      { get: callable },
+      {
+        getPrototypeOf(): never {
+          throw new Error("原型链读不了");
+        },
+      },
+    );
+    assert.equal(hasMethods(opaque, ["get"]), true);
+    assert.equal(hasOptionalMethods(opaque, ["get"]), true);
   });
 });

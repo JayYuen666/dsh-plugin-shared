@@ -41,12 +41,22 @@ export function versionAtLeast(actual: VersionParts, minimum: VersionParts): boo
  * @param value - 用户输入
  * @param min - 闭区间下界
  * @param max - 闭区间上界
- * @param fallback - 非有限数时的回落值
- * @returns 夹在 [min, max] 的整数，或 fallback
+ * @param fallback - 非有限数时的回落值（同样会 trunc 并夹到闭区间）
+ * @returns 夹在 [min, max] 的整数
+ * @throws TypeError 当 `min > max`：上下界写反时旧实现会经 `Math.min` 静默交出 `max`，
+ * 这是一个「看着像合法取值、其实与调用方意图相反」的数（分页上界写成 0 会让整页空掉，
+ * 超时上界写成 1 会让每次请求当场超时）。闭区间为空时本函数没有正确取值可给，故拒绝。
  */
 export function clampInt(value: number, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value)) {
-    return fallback;
+  if (min > max) {
+    throw new TypeError(`clampInt 的闭区间为空：min (${min}) 大于 max (${max})`);
   }
-  return Math.min(Math.max(Math.trunc(value), min), max);
+  // fallback 走同一条钳制而不是直接返回：它是调用方给的「缺省档」，若原样回
+  // `5.5` 或越界值，下游拿到的仍是「看着合法、其实没夹过」的数，等于把这一层
+  // 的保证只兑现了一半。fallback 也不有限时退回下界（闭区间里唯一无争议的取值）。
+  const chosen = Number.isFinite(value) ? value : fallback;
+  if (!Number.isFinite(chosen)) {
+    return min;
+  }
+  return Math.min(Math.max(Math.trunc(chosen), min), max);
 }

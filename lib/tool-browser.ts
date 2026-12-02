@@ -13,7 +13,7 @@ export { asDisplayText, asText, escapeRegExp } from "./value.ts";
 export { clampInt, versionAtLeast } from "./number.ts";
 export { errorText, isEnoent, isErrnoCode, isSettingsConflict } from "./errors.ts";
 export { isThenable, settleLessonCall } from "./lesson-bus.ts";
-export { isDisposer, isProjectionHandle } from "./session-projection.ts";
+export { discriminateProjection, isDisposer, isProjectionHandle } from "./session-projection.ts";
 export { shq } from "./cli-safety.ts";
 export { fillPlaceholders } from "./placeholder.ts";
 export {

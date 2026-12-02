@@ -1,11 +1,24 @@
 node_modules/
 dist/
 coverage/
+# 构建残留：writeArtifact 的草稿落在目标目录下的 .tmp/，build-types 的 scratch 缺省是
+# <root>/.tmp/types。两处注释都写着「该目录在各包统一被 git 忽略」——本仓自己也得兑现，
+# 否则中断的构建会以未跟踪文件出现在 git status 里。
+.tmp/
 
 # 凭据面：本仓的 .npmrc 是**被跟踪**的（只有 @jayyuen66 的 registry 指向，没有 token），
-# 所以这里不能忽略它；但本地临时写进去的凭据文件、以及各种 .env / 私钥不应进仓。
+# 所以这里不能忽略它本身；但同目录下的本地变体、以及各种 .env / 私钥不应进仓。
+# 用 .npmrc.* 而不是 .npmrc：前者匹配 .npmrc.local / .npmrc.bak，不会误伤被跟踪的那一份。
 .env
 .env.*
 !.env.example
+.npmrc.*
+.yarnrc
+.yarnrc.yml
+.netrc
 *.pem
 *.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*

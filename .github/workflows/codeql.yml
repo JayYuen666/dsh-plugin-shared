@@ -44,14 +44,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # 本仓的 workflow 不用 git 写动词，token 没必要留在 .git/config 里：
-          # 后续步骤会跑仓库自己的 install/构建/测试脚本，也就跑得到依赖里的脚本。
+          # 本仓的 workflow 不用 git 写动词，token 没必要留在 .git/config 里。
+          # 注意本工作流**不**跑仓库自己的 install/构建/测试脚本（只有 init 与 analyze 两步），
+          # 所以这里的理由不是「下游步骤会执行依赖里的脚本」，而是最小权限本身。
           persist-credentials: false
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
-      - name: Perform CodeQL Analysis
+      # id 只为下一步能读到 outcome 而存在：continue-on-error 把这一步的失败折成
+      # success，job 结论里再也看不出「SARIF 没传上去」。
+      - id: analyze
+        name: Perform CodeQL Analysis
         # fork PR 的 GITHUB_TOKEN 一律只读，job 上写的 security-events: write 会被降级；
         # codeql-action v4.39.1 的 src/upload-lib.ts 在 403 分支里 core.warning 之后无条件 throw，
         # src/analyze-action.ts 的 catch 随即 core.setFailed，所以外部贡献者的 PR 会带一条与代码
@@ -61,3 +65,15 @@ jobs:
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
+      # 可见性补丁：容错那一支会让 job 结论与「扫描成功并上传」逐字相同，而安全面板里
+      # 那一格是空的。这里把 outcome 读出来打一条 annotation——它不改 job 结论（fork PR
+      # 仍不因 403 变红），但「这次没传 SARIF」会出现在日志与 PR 的注解里，不再只藏在
+      # 被折叠的那一步里。
+      - if: always()
+        name: Report skipped CodeQL upload
+        env:
+          ANALYZE_OUTCOME: ${{ steps.analyze.outcome }}
+        run: |
+          if [ "$ANALYZE_OUTCOME" != "success" ]; then
+            echo "::warning title=CodeQL SARIF 未上传::analyze 步骤结果为 $ANALYZE_OUTCOME（多为 fork PR 的 token 只读导致上传 403）。本次扫描结果未进入 code scanning 面板，不要把这一格读成已扫过。"
+          fi

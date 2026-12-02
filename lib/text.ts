@@ -42,11 +42,14 @@ import { truncateWithoutSplittingSurrogatePair } from "@deepseek-ai/dsh-output-r
 // `dsh-output-retention` peer 拖进客户端 bundle。
 export { truncateCodePoints } from "./code-points.ts";
 
-// 两个边界即 UTF-16 低代理区下界 0xDC00 与上界 0xDFFF；高代理区那一半的判定已随
-// 前切一起交给官方件。写成十进制而不是十六进制字面量：oxfmt 会把 hex 数字小写，
-// 而 oxlint 的 unicorn/number-literal-case 要它大写，两条检查在 hex 上互斥（实测）。
-const LOW_SURROGATE_START = 56_320;
-const LOW_SURROGATE_END = 57_343;
+// 判「首位是不是孤立低代理」用正则，而不是 `charCodeAt` 配一对十进制边界常量：
+// 常量版要把 0xDC00/0xDFFF 写成十进制（oxfmt 会把 hex 字面量改小写，而
+// unicorn/number-literal-case 又要求大写，两条检查在 hex 上互斥），还得在返回值上
+// 挂一条 `unicorn/prefer-code-point` 禁用指令。正则里的 `\uDC00` 是**转义**而不是
+// 数字字面量，oxfmt 不碰它，两条检查都不触发，于是指令整条可以删掉。
+// `u` 模式下 `\uDC00` 只表示 U+DC00 这一枚孤立代理码点，不会与相邻码元拼成代理对，
+// 所以「首位落在低代理区」与「首位是孤立低代理」在这里是同一件事。
+const LONE_LOW_SURROGATE = /^[\uDC00-\uDFFF]/u;
 
 /**
  * 保留前 `maxChars` 个码元；截断位置切开代理对时丢掉尾部那个孤立高代理。
@@ -77,8 +80,8 @@ export function truncateStart(text: string, minChars: number): string {
   }
   const cut = text.slice(-minChars);
   // 与 truncateEnd 同理：判的是截断位置上的那一个，第一个若是被切下来的孤立低代理就丢掉。
-  const first = cut.codePointAt(0);
-  return first !== undefined && first >= LOW_SURROGATE_START && first <= LOW_SURROGATE_END
-    ? cut.slice(1)
-    : cut;
+  // 正则只锚首位，故「命中」严格等价于旧版那对码元比较：`cut` 这里必然非空
+  // （`text.length > minChars >= 1`），没有空串分支要照顾；成对代理的首位落在高代理区
+  // 0xD800-0xDBFF，两边都判不出来。
+  return LONE_LOW_SURROGATE.test(cut) ? cut.slice(1) : cut;
 }

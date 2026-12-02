@@ -66,6 +66,33 @@ function Probe(props: {
       "markOther",
     ),
     createElement("button", { type: "button", className: "clear", onClick: state.clear }, "clear"),
+    createElement(
+      "button",
+      {
+        type: "button",
+        className: "markThenGuardedClear",
+        onClick: () => {
+          // 先捕获「发起保存那一刻」的集合，再模拟在途期间用户又在别的格敲进一个越界值，
+          // 最后按保存成功的路径带守卫清空：这次清空必须整次作废。
+          const atSubmit = state.fields;
+          state.reportInvalid("maxRetries", true);
+          state.clear({ guard: atSubmit });
+        },
+      },
+      "markThenGuardedClear",
+    ),
+    createElement(
+      "button",
+      {
+        type: "button",
+        className: "guardedClear",
+        onClick: () => {
+          // 期间没人上报过：守卫与当前集合是同一枚，清空照常生效。
+          state.clear({ guard: state.fields });
+        },
+      },
+      "guardedClear",
+    ),
   );
 }
 
@@ -141,6 +168,28 @@ describe("useInvalidFields", () => {
     assert.equal(textOf(container, ".count"), "1");
   });
 
+  it("没有越界字段时 clear() 不换引用（只推进重置信号）", async () => {
+    const { container, latest } = await mountProbe();
+    const before = latest();
+    await click(nodeOf(container, ".clear"));
+    const after = latest();
+    // 判据是**同一枚 Set**：空集时再造一枚会让整张卡白重渲一次，而这正是本模块要避免的。
+    assert.equal(after.fields, before.fields);
+    assert.equal(after.resetToken, before.resetToken + 1);
+  });
+
+  it("两轮渲染之间字段与信号都没变时，返回对象是同一份引用", async () => {
+    const { container, latest } = await mountProbe();
+    const before = latest();
+    // 同一格重复上报同一状态：`withInvalidField` 原样返回旧集合，`useMemo` 因此交回同一个对象。
+    await click(nodeOf(container, ".mark"));
+    const marked = latest();
+    await click(nodeOf(container, ".mark"));
+    assert.equal(latest().fields, marked.fields);
+    assert.equal(latest(), marked);
+    assert.notEqual(marked, before);
+  });
+
   it("clear() 一次清空越界集合并推进一次重置信号", async () => {
     const { container } = await mountProbe();
     await click(nodeOf(container, ".mark"));
@@ -150,5 +199,40 @@ describe("useInvalidFields", () => {
     assert.equal(textOf(container, ".blocked"), "false");
     assert.equal(textOf(container, ".count"), "0");
     assert.equal(Number(textOf(container, ".token")), before + 1);
+  });
+
+  // 下面两条是「保存在途期间用户又敲进一个越界值」那一类静默丢失的判据。
+  // 它们必须钉在**行为**上：调用方按约定传 guard，不传就还是无条件清空，类型层看不出来。
+  it("clear(guard)：在途期间有人上报过越界时整次作废，集合与信号都不动", async () => {
+    const { container, latest } = await mountProbe();
+    // 起始无越界：先在途敲进一格越界，再按「保存成功」带守卫清空。
+    await click(nodeOf(container, ".markThenGuardedClear"));
+    assert.equal(textOf(container, ".blocked"), "true", "新敲进去的越界草稿必须还拦着保存");
+    assert.equal(textOf(container, ".count"), "1");
+    assert.equal(
+      [...latest().fields].join(","),
+      "maxRetries",
+      "作废的是一次清空，不是把新上报的那一格也一起撤掉",
+    );
+  });
+
+  it("clear(guard)：期间没人上报时守卫不影响清空，信号照常推进", async () => {
+    const { container } = await mountProbe();
+    await click(nodeOf(container, ".mark"));
+    assert.equal(textOf(container, ".blocked"), "true");
+    const before = Number(textOf(container, ".token"));
+    await click(nodeOf(container, ".guardedClear"));
+    assert.equal(textOf(container, ".blocked"), "false", "没有新草稿要保，清空照常生效");
+    assert.equal(textOf(container, ".count"), "0");
+    assert.equal(Number(textOf(container, ".token")), before + 1);
+  });
+
+  it("clear(guard)：空集上的守卫清空既不换集合也不丢信号（撤销仍能重置框里的合法草稿）", async () => {
+    const { container, latest } = await mountProbe();
+    const before = latest();
+    await click(nodeOf(container, ".guardedClear"));
+    const after = latest();
+    assert.equal(after.fields, before.fields, "空集时不该造新引用");
+    assert.equal(after.resetToken, before.resetToken + 1, "撤销之后框里可能躺着合法但未提交的草稿");
   });
 });

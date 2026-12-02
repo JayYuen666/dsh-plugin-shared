@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 /**
  * 越界字段集的一次变更 —— 设置卡「有字段越界就不许保存」那道门禁的共享实现。
@@ -50,8 +50,39 @@ export interface InvalidFields {
   count: number;
   /** 数字框把「本字段现在越界」上报进来。 */
   reportInvalid: (field: string, invalid: boolean) => void;
-  /** 保存受理、撤销之后调用：清掉越界集并推进一次重置信号。 */
-  clear: () => void;
+  /**
+   * 保存受理、撤销之后调用：清掉越界集并推进一次重置信号。
+   *
+   * **保存那条路要把发起保存那一刻的 `fields` 当 `guard` 传进来。** 保存是异步的，而写请求
+   * 在途期间字段仍可能可编辑（几张卡刻意只拦保存按钮、不冻结输入）：用户这时敲进一个越界值，
+   * 等保存成功再无条件清空，会把这份刚敲进去的草稿一起抹掉 —— 输入框被 `resetToken` 重置回
+   * 已提交值，保存门禁（`blocked`）同时转假，界面显示「已保存」，而框里已经不是用户敲的数。
+   * 传了 `guard` 之后这种情形整次清空作废：集合与重置信号都不动，新草稿与门禁一起保住。
+   *
+   * 判据是**引用**：`withInvalidField` 在状态没变时原样返回旧集合，所以 `fields` 换没换引用
+   * 就等价于「这段时间有没有人上报过」。
+   *
+   * 撤销（`discard`）那一支照旧不带 `guard`：它本来就该把一切清干净。
+   */
+  clear: (options?: ClearOptions) => void;
+}
+
+/**
+ * `clear` 的选项。
+ *
+ * 刻意不是位置参数：`<button onClick={invalid.clear}>` 这种写法会把 React 的事件对象当第一位
+ * 传进来，位置参数版本会把它当成「守卫集合」并与当前集合比对失败，于是**每次点击都静默作废**
+ * （红框永远清不掉）。选项对象没有这个坑——事件对象上没有 `guard` 字段。
+ */
+export interface ClearOptions {
+  /** 发起保存那一刻的 `fields`；期间有人上报过就越过这次清空（见 `clear` 的文档）。 */
+  readonly guard?: ReadonlySet<string> | undefined;
+}
+
+/** 越界状态机的内部状态：集合与重置信号必须原子地一起更新，所以它们是一份。 */
+interface InvalidState {
+  readonly fields: ReadonlySet<string>;
+  readonly token: number;
 }
 
 /**
@@ -62,27 +93,60 @@ export interface InvalidFields {
  * 让各卡各写一遍：漏掉 `clear` 的症状是保存后红框还在，漏掉 `resetToken` 的透传是撤销后
  * 非法值仍留在框里，两者都是「看起来保存成功了但还在报错」。
  *
- * @returns 状态与两个出口；返回值在一轮渲染内稳定（除清空外不改引用）
+ * @returns 状态与两个出口（`fields` / `resetToken`）；返回对象按这两个值记忆化，二者都没变时
+ *   交回同一份引用，所以可以直接把它摊给保存条与每个数字框。**不要把它整份放进
+ *   `useEffect` / `useMemo` 的依赖数组**——`clear` 会推进 `resetToken`，而「保存成功后用
+ *   effect 调 clear」正是这套状态最典型的自激写法（每次 clear 都让 effect 重跑一次）。要依赖
+ *   就只依赖真正需要的 `blocked` / `count` 那一位。
  */
 export function useInvalidFields(): InvalidFields {
-  // 与 draft 的 `touched` 同理：直接传初值，兼容各包卡片测试里「初始值即渲染值」的 useState 桩。
-  const [invalidFields, setInvalidFields] = useState<ReadonlySet<string>>(new Set());
-  const [resetToken, setResetToken] = useState(0);
+  // 集合与重置信号**必须存在同一份 state 里**：`clear(guard)` 要在一次更新里同时决定
+  // 「清不清集合」与「推不推进信号」。分成两枚 useState 就只能各自判断——而两个更新器都可能
+  // 延后到重渲时才跑，谁也没法在另一枚的更新器里读到「刚才那支被 guard 挡下了」，症状是
+  // 集合保住了、数字框却仍被 resetToken 清了一遍（正是这套状态要防的那个静默丢失）。
+  // 直接传初值而不是惰性初始化：各包卡片测试把 `useState` 桩成「初始值即渲染值」。
+  const [state, setState] = useState<InvalidState>({ fields: new Set(), token: 0 });
   // 两个出口都定住引用：它们会被透传到每个 `NumberField` 的 `onInvalidChange`，引用每轮都变
-  // 会让那个转发 `useEffect` 在每次重渲时白跑一遍（行为不变，但整张卡打字时白白重排）。
+  // 会让那个转发 `useEffect` 在每次重渲时多执行一次（行为不变，但整张卡打字时多跑一遍）。
   const reportInvalid = useCallback((field: string, invalid: boolean): void => {
-    setInvalidFields((prev) => withInvalidField(prev, field, invalid));
+    setState((prev) => {
+      const next = withInvalidField(prev.fields, field, invalid);
+      // 状态没变就原样返回同一份 state：`withInvalidField` 为此保证引用不变，
+      // 下游的 `useMemo` 与转发 effect 因此都不必重跑。
+      return next === prev.fields ? prev : { fields: next, token: prev.token };
+    });
   }, []);
-  const clear = useCallback((): void => {
-    setInvalidFields(new Set());
-    setResetToken((current) => current + 1);
+  const clear = useCallback((options?: ClearOptions): void => {
+    const guard = options?.guard;
+    setState((prev) => {
+      // `guard` 与当前集合不是同一枚：保存请求在途期间有人上报过越界（见接口文档那条），
+      // 这次清空会把那份新草稿一起抹掉，所以**整次作废**——集合与信号都不动。
+      if (guard !== undefined && guard !== prev.fields) {
+        return prev;
+      }
+      return {
+        // 空集时原样返回**同一枚** Set：绝大多数保存/撤销都发生在没有越界字段的时候，
+        // 无条件 `new Set()` 会造一枚新引用并让整张卡白重渲一次。
+        // 省下的具体是：这一次集合分配，以及 `fields` 引用的稳定性。
+        fields: prev.fields.size === 0 ? prev.fields : new Set(),
+        // 信号每次都推进：数字框靠它把框里的草稿清回已提交值（空清也一样，
+        // 撤销之后框里可能正躺着一份合法但没提交的草稿）。
+        token: prev.token + 1,
+      };
+    });
   }, []);
-  return {
-    blocked: invalidFields.size > 0,
-    fields: invalidFields,
-    count: invalidFields.size,
-    resetToken,
-    reportInvalid,
-    clear,
-  };
+  // 返回对象定住引用：调用方会把整个 `invalid` 透传给保存条与每个数字框，每轮新建字面量会让
+  // 下游按它做依赖的 `useMemo` / 转发 effect 在每次重渲时白跑一遍。注意这**不是**鼓励把整份
+  // 放进依赖数组——那会变成自激写法（见上面的 `@returns`）。
+  return useMemo(
+    (): InvalidFields => ({
+      blocked: state.fields.size > 0,
+      fields: state.fields,
+      count: state.fields.size,
+      resetToken: state.token,
+      reportInvalid,
+      clear,
+    }),
+    [state, reportInvalid, clear],
+  );
 }

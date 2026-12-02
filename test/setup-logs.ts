@@ -10,7 +10,7 @@
 // 本包与兄弟包（danger-guard / quality-gate / lesson-loop / session-rescue /
 // dir-prep-organize）共用这一份形状。本包的标签**带模块后缀**（`[shared/lesson-bus]`），
 // 所以认领判断必须允许「包名之后直接是 `/` 或收尾 `]`」这两种继续，而不是写死整串标签。
-import { afterEach, beforeEach } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 
 import { LOG_TEMPLATES } from "./log-templates.ts";
@@ -105,6 +105,12 @@ afterEach(() => {
     [],
     "这些日志对不上本包源码里的任何模板片段：新增 console.* 没有用例认领，或消息是临时拼的",
   );
+  // 全局态兜底：假时钟与 stubGlobal 都是**跨用例**的进程级状态，某个用例中途断言失败就会
+  // 把它们漏给后面所有用例——症状是「定时器永不触发」或「CSS 能力探测恒 false」，报错点离
+  // 真凶隔很远。放在 setupFile 里而不是每个用例文件各写一份：漏写一处就漏一片，而这条钩子
+  // 对没用到它们的用例是零成本。
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   // 收尾清一次：本用例里起的异步任务可能在 afterEach 之后才落日志，那一条若留到下一用例
   // 的断言里，就会被当成下一条用例产生的日志，而真正的出处已无从查起。
   records.length = 0;

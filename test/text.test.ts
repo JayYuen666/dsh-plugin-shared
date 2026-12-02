@@ -76,6 +76,12 @@ describe("truncateCodePoints（按码点预算，不是码元）", () => {
     assert.equal(truncateCodePoints("abc", Number.POSITIVE_INFINITY), "abc");
   });
 
+  it("小数预算向下取整，不多放行一个码点", () => {
+    // 不取整时 `counted >= 2.5` 要到 3 才成立，2.5 个码点的预算会切出 3 个码点。
+    assert.equal(truncateCodePoints("abcde", 2.5), "ab");
+    assert.equal(truncateCodePoints("abcde", 0.5), "");
+  });
+
   it("切点永远落在码点边界上：结果里不会出现孤立代理", () => {
     const out = truncateCodePoints("a\u{1F600}b", 2);
     assert.equal(out, "a\u{1F600}");

@@ -6,6 +6,12 @@
 //
 // 为什么不把客户端件放进来：浏览器半只认 `./client` 那一条 UMD 行；把
 // card-ui / typert-client 混进这里会让宿主侧 import 到浏览器实现。
+//
+// ⚠ 写进这里 ≠ 双用源可用：`package.json` 的 `./tool` 只有一份 `types`（就是本 barrel），
+// 运行期按 `browser` 条件换成 `tool-browser.ts` 的纯件子集。双用源（同一文件同时被 host 与
+// client 编译）里取用这里独有的名字时，类型检查与 Node 构建都会通过，只在客户端打包阶段以
+// "找不到该导出 / UNRESOLVED_IMPORT"这种与源码无关的形状失败。要新增双用源可用的名字，先加进
+// `tool-browser.ts`；两者必须保持「浏览器面 ⊆ 本 barrel」的关系，由 test/tool-entry.test.ts 钉住。
 export * from "./tool-events.ts";
 export * from "./project-key.ts";
 export * from "./locale.ts";

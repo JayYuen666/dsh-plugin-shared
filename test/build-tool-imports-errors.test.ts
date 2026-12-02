@@ -34,6 +34,7 @@ describe("toolImportTransform() 的 tool-map 读取失败", () => {
     resolveMock.mockImplementation(() => {
       throw new Error("MODULE_NOT_FOUND");
     });
+
     expect(readDefaultMap).toThrow(/解析不到 @jayyuen66\/dsh-plugin-shared\/package\.json/u);
     expect(readDefaultMap).toThrow(/MODULE_NOT_FOUND/u);
   });
@@ -43,6 +44,7 @@ describe("toolImportTransform() 的 tool-map 读取失败", () => {
     readFileSyncMock.mockImplementation(() => {
       throw new Error("ENOENT");
     });
+
     expect(readDefaultMap).toThrow(/读不出 shared 的 .*tool-map\.json/u);
     expect(readDefaultMap).toThrow(/node build-host\.mjs/u);
   });
@@ -59,6 +61,7 @@ describe("toolImportTransform() 的 tool-map 读取失败", () => {
   ])("tool-map 值为 %s 时拒绝", (raw, pattern) => {
     resolveMock.mockReturnValue(MANIFEST);
     readFileSyncMock.mockReturnValue(raw);
+
     expect(readDefaultMap).toThrow(pattern);
   });
 });

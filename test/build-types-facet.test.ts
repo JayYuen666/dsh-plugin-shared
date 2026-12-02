@@ -17,6 +17,12 @@ import {
   runTool,
   textOf,
 } from "../lib/build-types.ts";
+import { throwRaw } from "./raw-throw.ts";
+
+/** 每轮换入时 tsc 写出的 tsconfig 名，以及换入成功后要清掉的备份目录前缀。
+ *  两处各写一遍会让「改一边、漏一边」变成读不出来的静默失准，所以收成常量。 */
+const TYPES_TSCONFIG = "tsconfig.types.json";
+const BACKUP_PREFIX = "types.backup-";
 
 // execFileSync 的受控故障计划：默认直通，用例按需让它抛非 Error 形态。
 const execPlan = vi.hoisted(() => ({ rawThrow: false }));
@@ -27,11 +33,37 @@ vi.mock("node:child_process", async (importOriginal) => {
     ...actual,
     execFileSync: ((...args: Parameters<typeof actual.execFileSync>) => {
       if (execPlan.rawThrow) {
-        // oxlint-disable-next-line eslint/no-throw-literal typescript/only-throw-error -- 刻意抛非 Error 形态：runTool 的形态守卫需要走到这一分支的用例。
-        throw "raw exec failure";
+        // 刻意抛非 Error 形态：runTool 的形态守卫需要走到这一分支的用例。
+        throwRaw("raw exec failure");
       }
       return actual.execFileSync(...args);
     }) as typeof actual.execFileSync,
+  };
+});
+
+// rm 的受控故障计划：路径里含 `mark` 时把命中的那一次（`failOnHit`）换成抛错，其余直通。
+// 两条清理路径（备份目录、失败时的 scratch）都只在 rm 自己失败时才可观测，没有别的注入点。
+const rmPlan = vi.hoisted(() => ({ mark: null as string | null, hits: 0, failOnHit: 0 }));
+
+function resetRmPlan(mark: string | null, failOnHit = 0): void {
+  rmPlan.mark = mark;
+  rmPlan.hits = 0;
+  rmPlan.failOnHit = failOnHit;
+}
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    rm: (async (target: string, options?: unknown): Promise<void> => {
+      if (rmPlan.mark !== null && target.includes(rmPlan.mark)) {
+        rmPlan.hits += 1;
+        if (rmPlan.hits === rmPlan.failOnHit) {
+          throw new Error(`synthetic rm failure: ${target}`);
+        }
+      }
+      await actual.rm(target, options as Parameters<typeof actual.rm>[1]);
+    }) as typeof actual.rm,
   };
 });
 
@@ -145,20 +177,36 @@ describe("runTool", () => {
 });
 
 describe("listDeclarations", () => {
-  it("递归收 .d.ts，其余文件与目录不进清单", async () => {
+  it("递归收 .d.ts 与 .d.mts / .d.cts，其余文件与目录不进清单", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "list-decl-"));
     try {
       await writeFile(path.join(dir, "host.d.ts"), "", "utf8");
+      // .mts/.cts 源的声明产物：漏收时它们既不进改写清单、也不进调用方的核对面，
+      // 而 OUTPUT_EXTENSIONS 明确支持这两个后缀对侧映射（支持一半等于留一条永远绿的错路）。
+      await writeFile(path.join(dir, "esm.d.mts"), "", "utf8");
+      await writeFile(path.join(dir, "cjs.d.cts"), "", "utf8");
       await writeFile(path.join(dir, "noise.js"), "", "utf8");
       await mkdir(path.join(dir, "lib"));
       await writeFile(path.join(dir, "lib", "a.d.ts"), "", "utf8");
       const files = await listDeclarations(dir, "");
-      assert.deepEqual(files.toSorted(), ["host.d.ts", "lib/a.d.ts"]);
+      assert.deepEqual(files.toSorted(), ["cjs.d.cts", "esm.d.mts", "host.d.ts", "lib/a.d.ts"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
   });
 });
+
+/** 缺省 scratch 现在带 pid + uuid，路径不可预知：断言 `.tmp/` 下没有任何残留条目。
+ *
+ *  原先四处断言的是一条固定的 `.tmp/types`——改名之后那条断言**恒真**（目录名已经变了），
+ *  等于把「scratch 泄漏」这条唯一的观测点关掉。这里改判目录内容。
+ *  @param root - 被测包根
+ */
+async function assertNoScratchLeft(root: string): Promise<void> {
+  const metaDir = path.join(root, ".tmp");
+  const left = existsSync(metaDir) ? await readdir(metaDir) : [];
+  assert.deepEqual(left, [], `.tmp/ 里留下了 scratch 残骸：${left.join(", ")}`);
+}
 
 /** 最小测试数据应产出的声明清单（多处共用，避免字面量重复）。 */
 const EXPECTED_DECLS = ["host.d.ts", "lib/a.d.ts"] as const;
@@ -181,7 +229,7 @@ async function typesFixture(): Promise<string> {
     "utf8",
   );
   await writeFile(
-    path.join(root, "tsconfig.types.json"),
+    path.join(root, TYPES_TSCONFIG),
     JSON.stringify({
       compilerOptions: {
         declaration: true,
@@ -208,7 +256,7 @@ describe("buildDeclarations", () => {
       const hostDecl = await readFile(path.join(root, "types", "host.d.ts"), "utf8");
       assert.ok(hostDecl.includes('from "./lib/a.js"'), `说明符未改写：\n${hostDecl}`);
       assert.ok(!hostDecl.includes('from "./lib/a.ts"'));
-      assert.equal(existsSync(path.join(root, ".tmp", "types")), false);
+      await assertNoScratchLeft(root);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -226,7 +274,7 @@ describe("buildDeclarations", () => {
     await writeFile(path.join(root, "types", SENTINEL_DECL), SENTINEL_TEXT, "utf8");
     try {
       await assert.rejects(buildDeclarations({ root, tscEntry: tscEntryOf() }), /TS2307|missing/u);
-      assert.equal(existsSync(path.join(root, ".tmp", "types")), false);
+      await assertNoScratchLeft(root);
       const kept = await readdir(path.join(root, "types"));
       assert.deepEqual(kept, [SENTINEL_DECL]);
     } finally {
@@ -244,7 +292,7 @@ describe("buildDeclarations", () => {
       assert.equal(existsSync(path.join(root, "types", SENTINEL_DECL)), false);
       const entries = await readdir(root);
       assert.equal(
-        entries.some((name) => name.startsWith("types.backup-")),
+        entries.some((name) => name.startsWith(BACKUP_PREFIX)),
         false,
       );
     } finally {
@@ -260,7 +308,7 @@ describe("buildDeclarations", () => {
         /synthetic no-target failure/u,
       );
       assert.equal(existsSync(path.join(root, "types")), false);
-      assert.equal(existsSync(path.join(root, ".tmp", "types")), false);
+      await assertNoScratchLeft(root);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -286,7 +334,7 @@ describe("buildDeclarations", () => {
       assert.equal(calls, 3, "旧目录挪备份、新目录换入失败、备份恢复各一次");
       const kept = await readdir(path.join(root, "types"));
       assert.deepEqual(kept, [SENTINEL_DECL]);
-      assert.equal(existsSync(path.join(root, ".tmp", "types")), false);
+      await assertNoScratchLeft(root);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -315,10 +363,83 @@ describe("buildDeclarations", () => {
         "换入与恢复都失败后旧目录仅在备份里",
       );
       const entries = await readdir(root);
-      const backups = entries.filter((name) => name.startsWith("types.backup-"));
+      const backups = entries.filter((name) => name.startsWith(BACKUP_PREFIX));
       assert.equal(backups.length, 1);
       assert.equal(existsSync(path.join(root, backups[0] ?? "")), true);
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("tsc 退 0 却一份声明都没产出：点名拒绝，不换入空目录", async () => {
+    // 只 include 一个 .d.ts 时 tsc 退 0、`--outDir` 连目录都不建（本机 TS 7.0.2 实测）。
+    // 照常换入就会把上一轮完好的 types/ 换成空目录，而消费方随后一个声明都解析不到；
+    // 更糟的是这一步会「成功」，构建报告里看不出任何异常。
+    const root = await typesFixture();
+    await mkdir(path.join(root, "types"));
+    await writeFile(path.join(root, "types", SENTINEL_DECL), SENTINEL_TEXT, "utf8");
+    await writeFile(path.join(root, "kinds.d.ts"), 'export type Kind = "a" | "b";\n', "utf8");
+    await writeFile(
+      path.join(root, TYPES_TSCONFIG),
+      JSON.stringify({
+        compilerOptions: {
+          declaration: true,
+          emitDeclarationOnly: true,
+          module: "nodenext",
+          moduleResolution: "nodenext",
+          target: "es2022",
+          skipLibCheck: true,
+        },
+        include: ["kinds.d.ts"],
+      }),
+      "utf8",
+    );
+    try {
+      await assert.rejects(
+        buildDeclarations({ root, tscEntry: tscEntryOf() }),
+        /没有产出任何声明产物/u,
+      );
+      await assertNoScratchLeft(root);
+      const kept = await readdir(path.join(root, "types"));
+      assert.deepEqual(kept, [SENTINEL_DECL], "上一轮的 types/ 必须原样留着");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  // 两条清理动作失败都不可观测（一个已成功的换入被报成失败、一个真错因被清理异常盖掉），
+  // 只能靠注入 rm 故障证明它们**不影响结论**。
+  it("备份目录清理失败：换入已经成功，构建仍报成功", async () => {
+    const root = await typesFixture();
+    await mkdir(path.join(root, "types"));
+    await writeFile(path.join(root, "types", SENTINEL_DECL), SENTINEL_TEXT, "utf8");
+    resetRmPlan(BACKUP_PREFIX, 1);
+    try {
+      const files = await buildDeclarations({ root, tscEntry: tscEntryOf() });
+      assert.deepEqual(files.toSorted(), [...EXPECTED_DECLS]);
+      assert.equal(existsSync(path.join(root, "types", SENTINEL_DECL)), false, "新产物已换入");
+      const entries = await readdir(root);
+      const leftovers = entries.filter((name) => name.startsWith(BACKUP_PREFIX));
+      assert.equal(leftovers.length, 1, "清理失败就留着，不进 git 也不覆盖任何东西");
+    } finally {
+      resetRmPlan(null);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("失败时的 scratch 清理也失败：上抛的仍是原始错因", async () => {
+    const root = await typesFixture();
+    // 第 1 次命中是开头那次「清掉上一轮残留」（必须成功，它在 try 之外）；第 2 次是 catch 里的清理。
+    resetRmPlan(".tmp", 2);
+    try {
+      await assert.rejects(
+        buildDeclarations({ root, tscEntry: tscEntryOf(), rename: renameToNothing }),
+        /synthetic no-target failure/u,
+      );
+      const left = await readdir(path.join(root, ".tmp"));
+      assert.equal(left.length, 1, "清理失败的 scratch 留在磁盘上，是可见的残骸而不是静默消失");
+    } finally {
+      resetRmPlan(null);
       await rm(root, { recursive: true, force: true });
     }
   });
@@ -331,7 +452,7 @@ describe("buildDeclarations", () => {
       const files = await buildDeclarations({
         root,
         tscEntry: tscEntryOf(),
-        tsconfig: "tsconfig.types.json",
+        tsconfig: TYPES_TSCONFIG,
         outDir: altOut,
         scratch: altScratch,
       });

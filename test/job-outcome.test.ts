@@ -62,8 +62,30 @@ describe("jobOutcomeOf", () => {
     }
   });
 
+  it("还在跑的句柄（status=running）当场被拒，不写成 completed + exit code: 0", () => {
+    // 类型层已经把 running 排除在 SettledProcess 之外；这里用断言绕过去，钉住运行期那道兜底——
+    // JS 调用方与 `as SettledProcess` 都能把 running 塞进来，而 exitCode 在 running 时正是 null，
+    // `?? 0` 会留下一条假的成功记录。
+    const running = {
+      status: "running",
+      exitCode: null,
+      signal: null,
+    } as unknown as SettledProcess;
+
+    expect(() => jobOutcomeOf(running)).toThrow(/只接受已结束的进程/u);
+
+    const unknownState = {
+      status: "zombie",
+      exitCode: 0,
+      signal: null,
+    } as unknown as SettledProcess;
+
+    expect(() => jobOutcomeOf(unknownState)).toThrow(/status=zombie/u);
+  });
+
   it("不带 reason、不带 result：那是注册表与流的事，重复带就是把同一句写两遍", () => {
     const outcome = jobOutcomeOf(settled({ status: "killed", exitCode: null, signal: "SIGKILL" }));
+
     expect(Object.keys(outcome).toSorted()).toStrictEqual(["detail", "status"]);
     expect(outcome.detail).not.toMatch(/cancel|用户取消/u);
   });
@@ -77,6 +99,7 @@ describe("killProc（清理臂的收进程）", () => {
         calls.push(1);
       },
     });
+
     expect(calls).toStrictEqual([1]);
   });
 
@@ -106,6 +129,7 @@ describe("killProc（清理臂的收进程）", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+
     expect(unhandled).toStrictEqual([]);
   });
 });

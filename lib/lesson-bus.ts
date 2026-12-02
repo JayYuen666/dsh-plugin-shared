@@ -19,6 +19,11 @@
  *
  * 函数型对象也一并算 thenable：**漏判的方向是不安全的**——认错了只是多 `await` 一次，
  * 漏认了却会让一次 rejection 无人接管，直接变成进程级未处理拒绝。
+ *
+ * 探测本身可能抛错：`then` 是抛错 getter，或者 `value` 是带 `get` 陷阱的 Proxy 时会抛。
+ * 本函数把这种值**当成 thenable**（而不是把异常抛给调用方）：抛错恰恰说明这个对象上有
+ * 人写了一个会执行逻辑的 `then`，按「需要挂出口」处理落在安全的那一侧——异常一旦向外
+ * 冒泡，对应的 rejection 就没人接管，正是上面那条要避免的方向。
  * @param value - 待判定的调用返回值。
  * @returns true 表示要给它挂一个 rejection 出口。
  */
@@ -27,21 +32,37 @@ export function isThenable(value: unknown): value is PromiseLike<unknown> {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
     return false;
   }
-  return typeof Reflect.get(value, "then") === "function";
+  try {
+    return typeof Reflect.get(value, "then") === "function";
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * 失败处理自己失败时的唯一出口：一条日志，不再向外传递。
+ *
+ * 两处 catch（同步抛出、异步拒绝）共用它，文案因此只有一个来源——那条文案还被日志模板
+ * 用例逐字比对，两处各写一遍时改一处就会让另一处悄悄漂移。
+ * @param error - 失败处理自己抛出的原因。
+ */
+function logOwnFailure(error: unknown): void {
+  // 文案与 test/log-templates.ts 的期望逐字绑定，改这里要同批改那处。
+  console.error("[shared/lesson-bus] onFailure threw:", error);
 }
 
 /**
  * 捕获失败处理自己产生的拒绝，只留一条日志。
  *
- * 单独一支而不是复用 `report`：这里的失败来自失败处理本身，再交给 `onFailure` 就会递归；
- * 本模块对它的处置只能是记日志，与同步抛错那一支保持同一个出口。
+ * 单独一支而不是复用 `settleFailure`：这里的失败来自失败处理本身，再交给 `onFailure` 就会
+ * 递归；本模块对它的处置只能是记日志，与同步抛错那一支共用 `logOwnFailure` 这个出口。
  * @param thenable - 失败处理返回的可等待值。
  */
 async function drainOwnFailure(thenable: PromiseLike<unknown>): Promise<void> {
   try {
     await thenable;
   } catch (error) {
-    console.error("[shared/lesson-bus] onFailure threw:", error);
+    logOwnFailure(error);
   }
 }
 
@@ -59,7 +80,7 @@ async function drainOwnFailure(thenable: PromiseLike<unknown>): Promise<void> {
  * @param reason - 捕获到的失败原因。
  * @param onFailure - 调用方给的失败处理。
  */
-function report(reason: unknown, onFailure: (reason: unknown) => unknown): void {
+function settleFailure(reason: unknown, onFailure: (reason: unknown) => unknown): void {
   try {
     const settled = onFailure(reason);
     if (isThenable(settled)) {
@@ -67,7 +88,7 @@ function report(reason: unknown, onFailure: (reason: unknown) => unknown): void 
       void drainOwnFailure(settled);
     }
   } catch (error) {
-    console.error("[shared/lesson-bus] onFailure threw:", error);
+    logOwnFailure(error);
   }
 }
 
@@ -87,7 +108,7 @@ async function drainRejection(
   try {
     await thenable;
   } catch (error) {
-    report(error, onFailure);
+    settleFailure(error, onFailure);
   }
 }
 
@@ -96,7 +117,7 @@ async function drainRejection(
  * @param call - 真正的调用（同步返回或返回 Promise 都接受）。
  * @param onFailure - 失败处理：同步抛错与异步拒绝都会到这里，且各自只被调一次。
  *   返回类型写 `unknown` 而不是 `void`：签名不能让"失败处理是 async 函数"变成类型错误，
- *   而它返回的 Promise 由 report 接管（见该函数的注释），调用方不必也不该自己等它。
+ *   而它返回的 Promise 由 settleFailure 接管（见该函数的注释），调用方不必也不该自己等它。
  */
 export function settleLessonCall(
   call: () => unknown,
@@ -109,6 +130,6 @@ export function settleLessonCall(
       void drainRejection(settled, onFailure);
     }
   } catch (error) {
-    report(error, onFailure);
+    settleFailure(error, onFailure);
   }
 }

@@ -30,8 +30,9 @@ export interface TypesBuildOptions {
   readonly tscEntry: string;
   /** tsconfig 项目名（相对包根）。缺省 `tsconfig.types.json`。 */
   readonly tsconfig?: string;
-  /** scratch 临时目录的绝对路径。缺省 `<root>/.tmp/types`（该目录在各包统一被 git 忽略，
-   * 且与 types/ 同一文件系统，最后一步 rename 原子且不跨设备）。 */
+  /** scratch 临时目录的绝对路径。缺省 `<root>/.tmp/types-<pid>-<uuid>`：`.tmp/` 在各包统一被
+   *  git 忽略，带 pid 与 uuid 让并发/中断残留互不踩踏，且与 types/ 同一文件系统——最后一步
+   *  rename 原子且不跨设备。注入的路径跨卷时 rename 会以 EXDEV 失败，本文件不退化为拷贝。 */
   readonly scratch?: string;
   /** 产物目录绝对路径。缺省 `<root>/types`。 */
   readonly outDir?: string;
@@ -58,6 +59,19 @@ const AUGMENTED_MODULE_SPECIFIER =
 
 /** 源码后缀 → 声明里该写的产物后缀（`.mts`/`.cts` 各自对侧，其余走 `.js`）。 */
 const OUTPUT_EXTENSIONS = { cts: "cjs", mts: "mjs", ts: "js" } as const;
+
+/** tsc 子进程的两个上限：诊断量大的包会突破 Node 默认的 1 MB 缓冲，
+ * 而 `ENOBUFS` 丢掉的是**尾部**诊断（最关键的那几条），错误信息反而不指向真实原因。
+ * 同一处补超时：tsc 被文件系统锁住时同步构建会把整条 check 无限期挂起。 */
+const TOOL_MAX_BUFFER = 64 * 1024 * 1024;
+const TOOL_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** 声明产物的后缀：`.d.ts` 与 `.d.mts` / `.d.cts`。
+ *
+ *  只收 `.d.ts` 会让 `.mts`/`.cts` 源产出的 `.d.mts`/`.d.cts` 静默漏改：它们既不在改写清单里，
+ *  也不在调用方的声明清单核对里，而 `OUTPUT_EXTENSIONS` 明确支持这两个后缀对侧映射——
+ *  支持一半等于给「有 `.mts` 源的包」留一条永远绿的错路。 */
+const DECLARATION_SUFFIXES = [".d.ts", ".d.mts", ".d.cts"] as const;
 
 /** 说明符尾部（源码后缀 + 收尾引号）。 */
 const SOURCE_SUFFIX = /\.(?<extension>mts|cts|ts)(?=["']$)/u;
@@ -130,7 +144,13 @@ export function textOf(stream: unknown): string {
  */
 export function runTool(file: string, args: readonly string[], cwd: string): void {
   try {
-    execFileSync(file, args, { cwd, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+    execFileSync(file, args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      encoding: "utf8",
+      maxBuffer: TOOL_MAX_BUFFER,
+      timeout: TOOL_TIMEOUT_MS,
+    });
   } catch (error) {
     const streams =
       error instanceof Error && "stdout" in error && "stderr" in error
@@ -157,7 +177,10 @@ export function runTool(file: string, args: readonly string[], cwd: string): voi
 export async function listDeclarations(dir: string, prefix: string): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = entries
-    .filter((entry) => !entry.isDirectory() && entry.name.endsWith(".d.ts"))
+    .filter(
+      (entry) =>
+        !entry.isDirectory() && DECLARATION_SUFFIXES.some((suffix) => entry.name.endsWith(suffix)),
+    )
     .map((entry) => `${prefix}${entry.name}`);
   const nested = await Promise.all(
     entries
@@ -173,7 +196,11 @@ export async function listDeclarations(dir: string, prefix: string): Promise<str
  * @returns 改写过的声明文件清单（相对 outDir、`/` 分隔）
  */
 export async function buildDeclarations(options: TypesBuildOptions): Promise<string[]> {
-  const scratch = options.scratch ?? path.join(options.root, ".tmp", "types");
+  // 缺省 scratch 带上 pid + uuid：两次声明构建并发跑（或上一次被中断留下残骸）时，固定路径
+  // 会让后启动者开头的 rm 删掉前者正在编译的目录，两个 rename 互相踩踏出半成品。备份目录
+  // 本来就是这个形状，两侧对齐。跨卷情形见下方 renameDir 的注释。
+  const scratch =
+    options.scratch ?? path.join(options.root, ".tmp", `types-${process.pid}-${randomUUID()}`);
   const outDir = options.outDir ?? path.join(options.root, "types");
   const tsconfig = options.tsconfig ?? "tsconfig.types.json";
   // 上一轮失败留在 scratch 里的声明不该参与这次编译（tsc 不清 outDir，旧声明会被当成这次的结果）。
@@ -186,7 +213,20 @@ export async function buildDeclarations(options: TypesBuildOptions): Promise<str
       [options.tscEntry, "-p", tsconfig, "--outDir", scratch],
       options.root,
     );
-    const files = await listDeclarations(scratch, "");
+    // tsc 在「没有任何东西要产出」时连 `--outDir` 都不建（本机 TS 7.0.2 实测：只 include 一个 .d.ts
+    // 时退出码 0、目录不存在）。此时 `listDeclarations` 抛的是裸 ENOENT——报错文本指向一个
+    // 临时路径的 scandir 失败，读不出「声明构建其实什么都没产出」，而且下面那条「不许换入空目录」
+    // 的判据根本走不到。目录缺席按空清单读，让诊断落在真正的成因上。
+    const files = existsSync(scratch) ? await listDeclarations(scratch, "") : [];
+    // 空清单不能照常换入：tsconfig 的 include/files 配错、或 `emitDeclarationOnly` 没生效时
+    // tsc 仍可能退 0，换入一个空目录等于把上一轮完好的 types/ 抹掉，而消费方随后一个声明都
+    // 解析不到。定期望是「产出至少一份声明」，不符就在这里点名。
+    if (files.length === 0) {
+      throw new Error(
+        `tsc 在 ${scratch} 下没有产出任何声明产物（${DECLARATION_SUFFIXES.join(" / ")} 一份都没有）；` +
+          "检查 tsconfig 的 include / files 与 emitDeclarationOnly 是否真的启用了声明产出",
+      );
+    }
     await Promise.all(
       files.map(async (file) => {
         const full = path.join(scratch, file);
@@ -198,6 +238,9 @@ export async function buildDeclarations(options: TypesBuildOptions): Promise<str
     // 陈旧声明照样发出去——所以替换而不是合并。换入走「旧目录 → 备份，新目录 → outDir」：
     // 第二步失败时把备份挪回去，失败保住上一轮 types/ 对 rename 失败也成立（旧实现先 rm
     // 再 rename，第二步失败会让两代产物一起消失）。
+    // renameDir 的两个前提：scratch 与 outDir 同一文件系统（EXDEV 时 rename 直接失败，
+    // 本文件不退回递归拷贝——那会让「换入」变成非原子操作，失败现场更难判定）。
+    // 缺省 scratch 落在 `<root>/.tmp/` 与 outDir 同卷，注入跨卷路径是调用方的选择。
     const renameDir = options.rename ?? renameWithRetry;
     let backup: string | null = null;
     if (existsSync(outDir)) {
@@ -221,12 +264,21 @@ export async function buildDeclarations(options: TypesBuildOptions): Promise<str
       throw error;
     }
     if (backup !== null) {
-      await rm(backup, { recursive: true, force: true });
+      // 备份清理失败不能把一次**已经成功**的换入报成构建失败：外层 catch 会把这条路走成
+      // 「声明产物换入失败」，而磁盘上的 types/ 其实是新的。清理是可回收动作，失败就留着，
+      // 名字带 pid 与 uuid，不会覆盖任何东西，也不会进 git（`types.backup-*` 已随包忽略）。
+      await rm(backup, { recursive: true, force: true }).catch(() => {
+        /* 清理失败就留着，见上段注释：失败不可观测也不影响结论。 */
+      });
     }
     return files;
   } catch (error) {
-    // 失败：清掉半成品，让上一次的 types/ 原样留着。
-    await rm(scratch, { recursive: true, force: true });
+    // 失败：清掉半成品，让上一次的 types/ 原样留着。带 pid + uuid 的 scratch 尤其不能漏——
+    // 那是每次构建新建的目录，漏一次就在 `.tmp/` 里留一份完整声明树，且没有任何门禁看得见。
+    // 清理自身失败时保留原始错因：把 `throw error` 换成清理异常等于丢掉真正的成因。
+    await rm(scratch, { recursive: true, force: true }).catch(() => {
+      /* 同上层：清理失败不能盖掉 error。 */
+    });
     throw error;
   }
 }

@@ -12,6 +12,8 @@
 //
 // 正文为空时**不注册**：注册一枚空 skill 只会往模型目录里塞一条点开什么都没有的条目，而
 // 「正文为空」出现在两种正常装配里——诊断信息全关，或降级装配时目标服务的正文还没算出来。
+// 判据是「去空白后为空」而不是 `length === 0`：降级装配里把若干段落 `join("\n")` 起来时，
+// 全关的那几段就只剩换行与缩进，长度不为 0 而模型点开什么都读不到。
 
 /** `ctx.get("skills")` 交回来的那一面（只取本模块用到的那一位）。
  *  官方 `SkillRegistry.register(skill): () => void` 见
@@ -31,12 +33,22 @@ interface SkillsFace {
   }) => () => void;
 }
 
-/** 收窄判定：只认「有 register 且是函数」的对象，空对象不能冒充 skill 服务。 */
+/** 收窄判定：只认「有 register 且是函数」的对象，空对象不能冒充 skill 服务。
+ *
+ *  读取本身也可能抛：`register` 若是访问器属性，或服务是带 `get` 陷阱的 Proxy（精简 profile 的
+ *  替身、已 disposed 的 fiber 都会走到这一形状），`Reflect.get` 会直接抛。这一行原在 try 之外，
+ *  异常于是穿过本模块「任何失败形态都回 false」的契约（见文件头的契约与 `registerSkill` 的 JSDoc）。
+ */
 function isSkillsFace(value: unknown): value is SkillsFace {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  const member: unknown = Reflect.get(value, "register");
+  let member: unknown;
+  try {
+    member = Reflect.get(value, "register");
+  } catch {
+    return false;
+  }
   return typeof member === "function";
 }
 
@@ -49,8 +61,11 @@ export interface SkillSpec {
   /** 正文全文。为空时本函数不注册（见文件头）。 */
   readonly content: string;
   /** 目录分类。宿主 `SkillSource` 是开放联合（`... | (string & {})`），任意非空字符串都合法。
-   *  缺省 `"runtime"`——运行时注册进来的那一档，也是官方向量里的第一个自然取值。 */
-  readonly source?: string;
+   *  缺省 `"runtime"`——运行时注册进来的那一档，也是官方向量里的第一个自然取值。
+   *  `??` 只兜 undefined/null，空串原样转发：宿主 `validateDefinition()` 的判据是
+   *  `typeof source !== "string"`，空串合法入库——所以这里
+   *  不该「顺手」把它改写掉，那会改变转发给宿主的取值而不是修缺陷。 */
+  readonly source?: string | undefined;
 }
 
 /** 缺省来源。宿主的 `SkillSource` 联合里有 `'runtime'`，语义就是「运行时注册」。 */
@@ -84,10 +99,19 @@ export interface SkillRegistryContext {
  *   都为 false。同名 runtime skill 由宿主 first-wins 忽略时 `register` 仍会被调用，所以这里同样回 true。
  */
 export function registerSkill(ctx: SkillRegistryContext, spec: SkillSpec): boolean {
-  if (spec.content.length === 0) {
+  if (spec.content.trim() === "") {
     return false;
   }
-  const found = ctx.get("skills");
+  // 取服务本身也可能抛：精简 profile 的 ctx 实现、proxy 化的 ctx、或 ctx 已 disposed 时，
+  // `get` 会直接抛而不是回 undefined。这一行原先在 try 之外，异常于是穿给 `apply`，
+  // 与本文件头的契约和 `registerSkill` 的 JSDoc 写定的「任何失败形态都回 false、本函数不抛」相反。
+  let found: unknown;
+  try {
+    found = ctx.get("skills");
+  } catch {
+    // 取不到服务与「服务缺席」是同一件事：没有 skill 可加载，调用方的常驻摘要照旧生效。
+    return false;
+  }
   if (!isSkillsFace(found)) {
     return false;
   }

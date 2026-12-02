@@ -53,7 +53,7 @@ export interface ToolAstProgram {
 /** 消费方注入的 AST 解析器。 */
 export type ToolParseAst = (
   code: string,
-  options: { readonly lang: "ts" | "tsx" },
+  options: { readonly lang: "js" | "jsx" | "ts" | "tsx" },
   id: string,
 ) => ToolAstProgram;
 
@@ -153,8 +153,69 @@ interface TextEdit {
 
 /** 当前文件的解析形态：`lang` 交给解析器，`routable` 表示官方插件能否认这个扩展名。 */
 interface SourceKind {
-  readonly lang: "ts" | "tsx";
+  readonly lang: "js" | "jsx" | "ts" | "tsx";
   readonly routable: boolean;
+}
+
+/**
+ * transform 钩子已经解析好的 AST 视图。
+ *
+ * `ast` 是 rolldown 对**当前这份 code** 解析出的 ESTree 程序：任何前置插件改过文本后它都会重新解析，
+ * 所以拿它与 `code` 的下标对得上。测试直接调用钩子时没有这一位。
+ */
+interface TransformMeta {
+  readonly ast?: ToolAstProgram | undefined;
+}
+
+/** transform 钩子上下文面：只有 `parse`，且 rolldown 之外的调用方（测试）根本没有它。 */
+interface TransformHost {
+  readonly parse?:
+    | ((code: string, options: { readonly lang: SourceKind["lang"] }) => ToolAstProgram)
+    | undefined;
+}
+
+/** 一次 transform 的解析结果：原文与它的 AST 必须成对出现。
+ *
+ *  为什么绑在一起：AST 节点里的 `start` / `end` 是相对**某一份**文本的字符偏移，而改写的
+ *  落点又是另一份文本。两个参数分开传时，「用 A 的偏移去切 B」在类型上完全合法，症状是
+ *  产物被切坏而构建仍报成功。绑进一个对象后，谁读 `ast` 谁就同时拿到配对的 `code`。 */
+interface ParsedInput {
+  readonly code: string;
+  readonly ast: ToolAstProgram;
+}
+
+/** `parseInput` 的入参：一次 transform 里与「解析出 AST」有关的全部上下文。 */
+interface ParseInputOptions {
+  readonly host: TransformHost | undefined;
+  readonly meta: TransformMeta | undefined;
+  readonly code: string;
+  readonly kind: SourceKind;
+  readonly id: string;
+  readonly parseAst: ToolParseAst;
+}
+
+/**
+ * 取当前模块的 AST 与它对应的原文：先用 rolldown 已经给过的那一份，再问钩子上下文，
+ * 最后才自己解析。
+ *
+ * 三条路径产出的 AST 同形（rolldown 都在同一份 code 上解析），前两条各自省掉一整次
+ * 全模块解析。测试直接调用钩子时既没有 `meta` 也没有 `this`，回落到注入的解析器。
+ *
+ * `host` 单独收一位而不是在调用处写 `this.parse(...)`：直接调用钩子时 `this` 是 undefined，
+ * 读属性会先抛 `Cannot read properties of undefined`，把「没有上下文」变成一次崩溃。
+ * 六位收成一个对象是为了守住每函数五参的上限——它们本来就是同一次 transform 的一组上下文。
+ * @param options - 钩子上下文、钩子附加信息、源码、形态、id 与注入的解析器
+ * @returns 原文与本次改写要用的 AST
+ */
+function parseInput(options: ParseInputOptions): ParsedInput {
+  const { host, meta, code, kind, id, parseAst } = options;
+  if (meta?.ast !== undefined) {
+    return { code, ast: meta.ast };
+  }
+  if (typeof host?.parse === "function") {
+    return { code, ast: host.parse(code, { lang: kind.lang }) };
+  }
+  return { code, ast: parseAst(code, { lang: kind.lang }, id) };
 }
 
 function isImportDeclaration(node: ToolAstNode): node is ImportDeclarationNode {
@@ -218,6 +279,20 @@ function addToolMapEntry(
 }
 
 /**
+ * 空表判据：两份快照入口共用同一句诊断，避免文案漂成两种说法。
+ *
+ * 空表不是无害的：`/tool` 的每个具名导入都会在下面判「不在 tool-map 里」，
+ * 而真正的成因是映射没生成——两条诊断会把人指向错的一侧。
+ * @param size - 快照条目数
+ * @param source - 报错时点名的文件或选项名
+ */
+function assertToolMapNotEmpty(size: number, source: string): void {
+  if (size === 0) {
+    throw new TypeError(`${source} 是空表；shared 至少应有一个运行期导出`);
+  }
+}
+
+/**
  * 校验并快照 tool-map：空表、非字符串值、不可路由的导出名都会让 transform 静默失效。
  * @param raw - JSON.parse 的未知值或注入的映射
  * @param source - 报错时点名的文件或选项名
@@ -228,9 +303,7 @@ function snapshotToolMap(raw: unknown, source: string): ToolImportSnapshot {
     throw new TypeError(`${source} 不是「导出名 → 模块名」的对象`);
   }
   const entries = Object.entries(raw);
-  if (entries.length === 0) {
-    throw new TypeError(`${source} 是空表；shared 至少应有一个运行期导出`);
-  }
+  assertToolMapNotEmpty(entries.length, source);
   const toolMap = new Map<string, string>();
   for (const [exported, moduleName] of entries) {
     addToolMapEntry(toolMap, exported, moduleName, source);
@@ -268,9 +341,7 @@ function toSnapshot(
   for (const [exported, moduleName] of toolMap.entries()) {
     addToolMapEntry(snapshot, exported, moduleName, source);
   }
-  if (snapshot.size === 0) {
-    throw new TypeError(`${source} 是空表；shared 至少应有一个运行期导出`);
-  }
+  assertToolMapNotEmpty(snapshot.size, source);
   return snapshot;
 }
 
@@ -307,25 +378,44 @@ function readToolMap(): ToolImportSnapshot {
 }
 
 /**
- * 当前模块 id 的解析形态；不是 TypeScript 源码时返回 null。
+ * 当前模块 id 的解析形态；本切面不处理的扩展名返回 null。
  *
- * 先剥 query 再取扩展名：`entry.js?file=other.ts` 不是 TS 源，而 `x.ts?raw` 是。
- * `.mts` / `.cts` 仍按 TS 解析，但官方插件的 id 过滤面只认 `[jt]sx`，所以它们不可路由。
+ * 先剥 query 再取扩展名：`entry.js?file=other.ts` 不是 JS 源，而 `x.ts?raw` 是。
+ *
+ * 覆盖面的判据是「官方插件会不会认这个 id」：它自己的过滤正则是 `\.[jt]sx?(?:$|\?)`，
+ * 所以 `.js` / `.jsx` / `.ts` / `.tsx` 可路由，`.mjs` / `.cjs` / `.mts` / `.cts` 都不可路由。
+ * 不可路由的扩展名仍然要解析：消费方入口完全可以写成 `.mjs`（`build-host` 的
+ * `resolveExtensions` 缺省就含它），跳过等于让 `/tool` barrel 静默进产物。
+ * 声明文件是唯一例外：`.d.ts` / `.d.mts` / `.d.cts` 里没有运行期值，
+ * `import { X } from "…/tool"` 的 X 通常只是没写 `type` 的类型名，改写会把这些文件改坏。
  * @param id - 模块 id
  * @returns 解析形态或 null
  */
 function sourceKindOf(id: string): SourceKind | null {
   const query = id.indexOf("?");
   const file = query === -1 ? id : id.slice(0, query);
-  const tsx = file.endsWith(".tsx");
-  const ts = file.endsWith(".ts");
-  if (!tsx && !ts && !file.endsWith(".mts") && !file.endsWith(".cts")) {
+  if (file.endsWith(".d.ts") || file.endsWith(".d.mts") || file.endsWith(".d.cts")) {
     return null;
   }
-  return {
-    lang: tsx ? "tsx" : "ts",
-    routable: tsx || ts,
-  };
+  if (file.endsWith(".tsx")) {
+    return { lang: "tsx", routable: true };
+  }
+  if (file.endsWith(".ts")) {
+    return { lang: "ts", routable: true };
+  }
+  if (file.endsWith(".mts") || file.endsWith(".cts")) {
+    return { lang: "ts", routable: false };
+  }
+  if (file.endsWith(".jsx")) {
+    return { lang: "jsx", routable: true };
+  }
+  if (file.endsWith(".js")) {
+    return { lang: "js", routable: true };
+  }
+  if (file.endsWith(".mjs") || file.endsWith(".cjs")) {
+    return { lang: "js", routable: false };
+  }
+  return null;
 }
 
 function valueSpecifierText(
@@ -338,9 +428,16 @@ function valueSpecifierText(
   }
   const imported =
     specifier.imported.type === "Identifier" ? specifier.imported.name : specifier.imported.value;
-  if (specifier.imported.type === "Literal" && !ROUTABLE_EXPORT_NAME.test(imported)) {
+  // 两种形态都要判，不能只判字面量形态：官方插件把成员名原样编进 `new RegExp("^" + name + "$")`，
+  // 重建导入时也不补引号，所以 `foo$`（合法标识符但带正则元字符）与 `"a-b"`（字面量名）都表达不出来。
+  // 只判字面量那一支时，`foo$` 会往下掉到「tool-map 没有它」，把「这个名字永远路由不了」误报成
+  // 「shared 新增导出后需重新构建 shared」——消费方照着重跑一遍构建，仍然失败在同一处。
+  if (!ROUTABLE_EXPORT_NAME.test(imported)) {
     throw new Error(
-      `${id} 用字面量名 ${JSON.stringify(imported)} 导入 shared/tool；只支持能无引号写回的标识符导出名。`,
+      specifier.imported.type === "Literal"
+        ? `${id} 用字面量名 ${JSON.stringify(imported)} 导入 shared/tool；只支持能无引号写回的标识符导出名。`
+        : `${id} 导入了不可路由的 shared/tool 成员 ${JSON.stringify(imported)}；` +
+            "官方 transform 按 RegExp 匹配成员、重建导入时不补引号，导出名只能是 ASCII 标识符。",
     );
   }
   if (!toolMap.has(imported)) {
@@ -429,7 +526,9 @@ function importEdit(
  * 一条 `export … from "/tool"` 需要的文本替换。
  *
  * 类型再导出整条删除（官方插件会重建并丢掉 `type` 标记，留着会变成值导出）；
- * 值再导出一律拒绝。
+ * 值再导出一律拒绝。两种声明形态各判各的，**不**用「说明符全都带 type」这种空真条件：
+ * `export * from "/tool"` 与 `export {} from "/tool"` 的 `specifiers` 都是空数组，
+ * `every` 对空数组恒为真，会把这两条运行期真的会求值的语句当成纯类型删掉。
  * @param node - 顶层语句
  * @param id - 当前模块 id
  * @returns 文本替换或 null
@@ -438,10 +537,23 @@ function reexportEdit(node: ToolAstNode, id: string): TextEdit | null {
   if (!isReexportDeclaration(node) || node.source?.value !== SHARED_TOOL_SPECIFIER) {
     return null;
   }
-  const specifiers = node.specifiers ?? [];
-  const onlyTypes =
-    node.exportKind === "type" || specifiers.every((specifier) => specifier.exportKind === "type");
-  if (onlyTypes && (node.type === "ExportNamedDeclaration" || node.exportKind === "type")) {
+  if (isExportNamedDeclaration(node)) {
+    // 空说明符数组不是「纯类型」的反例：`export {} from "/tool"` 一个导出都不转发，
+    // 删成 `;` 与保留等价；真正会把值转发出去的 `export * from` 走下一个分支。
+    const { specifiers } = node;
+    if (
+      node.exportKind === "type" ||
+      specifiers.every((specifier) => specifier.exportKind === "type")
+    ) {
+      return { start: node.start, end: node.end, text: ";" };
+    }
+    throw new Error(
+      `${id} 从 shared/tool 再导出；消费方只允许在本地使用 shared 的值，不允许转发。`,
+    );
+  }
+  // `export * from` / `export type * from`：前者会把 /tool 的每个运行期导出转发出去，
+  // 后者不产生字节。`exportKind` 是唯一能区分两者的位。
+  if (node.exportKind === "type") {
     return { start: node.start, end: node.end, text: ";" };
   }
   throw new Error(`${id} 从 shared/tool 再导出；消费方只允许在本地使用 shared 的值，不允许转发。`);
@@ -561,47 +673,150 @@ function staticImportSpecifierOf(source: unknown): string | null {
   return null;
 }
 
-/**
- * 递归拒绝静态可判的 `import("…/tool")`。
+/** 读一个 AST 节点上的字段。
  *
- * 官方 transform 只处理 `ImportDeclaration`；动态导入会被它改写成空说明符，rolldown 随后
- * 报 `RESOLVE_ERROR Could not resolve ''`——构建确实失败，但错误不可读。这里在改写前点名，
- * 把「为什么不支持」写清楚。不能用 `ast.body` 顶层遍历：`import()` 通常嵌在声明或表达式里。
- * @param value - AST 节点、数组或标量
- * @param id - 当前模块 id
- * @param seen - 防环集合（AST 正常无环，防御性保留）
+ *  用 `Reflect.get` 而不是先断言成某个节点接口：AST 来自解析器，字段面随语法变化，
+ *  「断言成窄接口再点号取值」既有 `typescript/no-unsafe-type-assertion` 的风险，也会在节点
+ *  形态与断言不符时抛错。这里的判据全是运行期相等比较，读不到就是 undefined。
+ * @param node - 已确认是对象的 AST 节点
+ * @param key - 字段名
+ * @returns 字段值，缺席时 undefined
  */
-function assertNoDynamicToolImport(
-  value: unknown,
-  id: string,
-  seen: WeakSet<object> = new WeakSet<object>(),
-): void {
-  if (value === null || typeof value !== "object") {
-    return;
-  }
-  if (seen.has(value)) {
-    return;
-  }
-  seen.add(value);
+function astFieldOf(node: object, key: string): unknown {
+  return Reflect.get(node, key);
+}
+
+/**
+ * 遍历时要展开的节点值：非 null 的对象（数组也算，它是节点的容器）。
+ * @param value - 任意 AST 字段值
+ * @returns 是不是需要继续展开的对象
+ */
+function isSpreadable(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * 把一层节点的子字段压进待遍历栈。
+ *
+ * 数组本身不是节点、只展开它的元素；其它对象先交给 `visit` 再展开字段。
+ * 这两档原本写在遍历主循环里，与「原始值跳过」「已见节点跳过」搅在一起会超出
+ * 认知复杂度上限，而它们其实是两件互不相干的事。
+ * @param value - 已确认是对象的节点值
+ * @param visit - 对非数组节点调一次
+ * @param stack - 待遍历栈
+ */
+function expandInto(value: object, visit: (node: object) => void, stack: unknown[]): void {
   if (Array.isArray(value)) {
     for (const item of value) {
-      assertNoDynamicToolImport(item, id, seen);
+      stack.push(item);
     }
     return;
   }
-  const node = value as { readonly type?: unknown; readonly source?: unknown };
-  if (node.type === "ImportExpression") {
-    const specifier = staticImportSpecifierOf(node.source);
-    if (specifier === SHARED_TOOL_SPECIFIER) {
-      throw new Error(
-        `${id} 动态 import("${SHARED_TOOL_SPECIFIER}") 不受支持；` +
-          "shared/tool 只允许静态具名导入，构建期要拆成 internal/tool/<module>。",
-      );
+  visit(value);
+  for (const child of Object.values(value)) {
+    stack.push(child);
+  }
+}
+
+/** AST 遍历的公共骨架：对每个对象节点调一次 `visit`，用显式栈而不是递归。
+ *
+ *  为什么不用递归：AST 由源码生成，深层嵌套（长链式表达式、生成代码）会把递归的调用栈
+ *  打穿，而这里是每个模块都要走一遍的热路径。`seen` 防环（解析器可能给出共享节点）。
+ * @param ast - 模块的 ESTree 程序节点
+ * @param visit - 对每个非数组对象节点调一次
+ */
+function forEachAstNode(ast: ToolAstProgram, visit: (node: object) => void): void {
+  const seen = new WeakSet<object>();
+  const stack: unknown[] = [ast];
+  while (stack.length > 0) {
+    const value: unknown = stack.pop();
+    // 原始值无处可展开；见过的对象不再展开，否则共享节点会被访问两次。
+    if (isSpreadable(value) && !seen.has(value)) {
+      seen.add(value);
+      expandInto(value, visit, stack);
     }
   }
-  for (const child of Object.values(node)) {
-    assertNoDynamicToolImport(child, id, seen);
+}
+
+/** 路径 1（单节点）：`import("…/tool")` 动态取值。 */
+function assertDynamicImportAccess(node: object, id: string): void {
+  if (
+    astFieldOf(node, "type") === "ImportExpression" &&
+    staticImportSpecifierOf(astFieldOf(node, "source")) === SHARED_TOOL_SPECIFIER
+  ) {
+    throw new Error(
+      `${id} 动态 import("${SHARED_TOOL_SPECIFIER}") 不受支持；` +
+        "shared/tool 只允许静态具名导入，构建期要拆成 internal/tool/<module>。",
+    );
   }
+}
+
+/** 路径 2（单节点）：`import x = require("…/tool")`。 */
+function assertImportEqualsAccess(node: object, id: string): void {
+  if (astFieldOf(node, "type") !== "TSImportEqualsDeclaration") {
+    return;
+  }
+  const reference: unknown = astFieldOf(node, "moduleReference");
+  // `reference` 也可能是普通实体名（`import A = B.C`），那种形态与 /tool 无关。
+  if (
+    isSpreadable(reference) &&
+    astFieldOf(reference, "type") === "TSExternalModuleReference" &&
+    staticImportSpecifierOf(astFieldOf(reference, "expression")) === SHARED_TOOL_SPECIFIER
+  ) {
+    throw new Error(
+      `${id} 用 import … = require("${SHARED_TOOL_SPECIFIER}") 取值，不受支持；` +
+        "官方 transform 不处理这种写法，产物里会留下整条 /tool barrel；请改成 import { … } from。",
+    );
+  }
+}
+
+/** 路径 3（单节点）：`require("…/tool")`。 */
+function assertRequireCallAccess(node: object, id: string): void {
+  if (astFieldOf(node, "type") !== "CallExpression") {
+    return;
+  }
+  const callee: unknown = astFieldOf(node, "callee");
+  const args: unknown = astFieldOf(node, "arguments");
+  const isRequireCall =
+    isSpreadable(callee) &&
+    astFieldOf(callee, "type") === "Identifier" &&
+    astFieldOf(callee, "name") === "require";
+  if (
+    isRequireCall &&
+    staticImportSpecifierOf(Array.isArray(args) ? args[0] : undefined) === SHARED_TOOL_SPECIFIER
+  ) {
+    throw new Error(
+      `${id} 用 require("${SHARED_TOOL_SPECIFIER}") 取值，不受支持；` +
+        "官方 transform 不处理这种写法，产物里会留下整条 /tool barrel；请改成 import { … } from。",
+    );
+  }
+}
+
+/**
+ * 静态可判地拒绝一切「官方 transform 之外」的 `/tool` 取值路径。
+ *
+ * 官方插件只重写 `ImportDeclaration` / `Export*Declaration` / `ImportExpression` 三类节点，
+ * 其余入口它一个都不认，产物里会残留整条 `/tool` barrel（本切面「不把 barrel 拖进宿主产物」
+ * 的契约被无声破坏，且不报错）。三条路径在改写前点名：
+ *   1. 动态 `import("…/tool")`：官方插件会把它改写成空说明符，rolldown 随后报
+ *      `RESOLVE_ERROR Could not resolve ''`——构建确实失败，但错误不可读；
+ *   2. `import x = require("…/tool")`（`TSImportEqualsDeclaration`）：官方插件完全不碰它，
+ *      产物里留着 CommonJS 形态的 barrel 引用；
+ *   3. `require("…/tool")`：同上，而且它在 ESM 产物里连求值都做不到。
+ * 第 2、3 条只在「静态可判」时拒绝（说明符是字面量或无插值模板），动态拼出来的说明符
+ * 连值都算不出来，交给运行期报错。
+ *
+ * 三条判据各是一个单点函数、共用一次遍历：一个函数里既有栈循环又有三条判据会同时撞上
+ * 认知复杂度上限，而它们的失败信息各自独立、没有共用状态。
+ * @param ast - 模块的 ESTree 程序节点
+ * @param id - 当前模块 id
+ */
+function assertNoUnroutableToolAccess(ast: ToolAstProgram, id: string): void {
+  forEachAstNode(ast, (node) => {
+    assertDynamicImportAccess(node, id);
+    assertImportEqualsAccess(node, id);
+    assertRequireCallAccess(node, id);
+  });
 }
 
 /**
@@ -612,8 +827,9 @@ function assertNoDynamicToolImport(
  *   2. 拒绝 default / namespace / side-effect 导入与 import attributes，保持「只允许具名值」的入口契约；
  *   3. 拒绝把 `/tool` 的值再导出（`export … from` 与「先导入再导出」两种写法）；
  *   4. 校验每条值导入都在 tool-map 里，且名字能被官方插件路由。
- * 另外挡住官方插件根本不会处理的 `.mts` / `.cts` 值导入；纯类型导入仍可剥离。
- * 静态可判的动态 `import("…/tool")` 由 `assertNoDynamicToolImport` 在改写前点名拒绝。
+ * 另外挡住官方插件根本不会处理的 `.mjs` / `.cjs` / `.mts` / `.cts` 值导入；纯类型导入仍可剥离。
+ * 动态 `import()`、`import … = require()`、`require()` 三条官方插件不处理的取值路径由
+ * `assertNoUnroutableToolAccess` 在改写前点名拒绝。
  * 剩下的纯值 import 仍保留 `/tool` 说明符，交给紧随其后的官方插件按 map 拆分。
  * @param options - 解析器与导出表
  * @returns Rolldown 插件
@@ -625,7 +841,7 @@ export function toolImportGuard(options: {
   const toolMap = toSnapshot(options.toolMap, "toolImportGuard 的 toolMap");
   return {
     name: "dsh-plugin-shared/tool-import-guard",
-    transform(code, id) {
+    transform(code, id, meta?: TransformMeta) {
       const kind = sourceKindOf(id);
       if (kind === null) {
         return null;
@@ -633,8 +849,18 @@ export function toolImportGuard(options: {
       // 不做 `code.includes` 预筛选：转义写法（`".../t\u006fol"`）的值也是 /tool，
       // 预筛选会静默跳过守卫；而这里重建导入时写回的是字面说明符，官方插件的
       // 文本过滤随后就能命中。
-      const ast = options.parseAst(code, { lang: kind.lang }, id);
-      assertNoDynamicToolImport(ast, id);
+      // AST 三路取值：rolldown 给过当前 code 的 AST 就直接用（省一次全模块解析），
+      // 否则问 `this.parse`（同样是当前 code），测试直接调用钩子时两者都没有，
+      // 才回落到注入的解析器。三条路径产出的 AST 逐字节同形，见本文件用例。
+      const { ast } = parseInput({
+        host: this,
+        meta,
+        code,
+        kind,
+        id,
+        parseAst: options.parseAst,
+      });
+      assertNoUnroutableToolAccess(ast, id);
       const forwarded = new Set<string>();
       const edits: TextEdit[] = [];
       for (const node of ast.body) {
@@ -647,7 +873,7 @@ export function toolImportGuard(options: {
       if (!kind.routable && forwarded.size > 0) {
         throw new Error(
           `${id} 从 shared/tool 取值，但官方 transform 的 id 过滤面只认 [jt]sx，` +
-            "无法把 .mts/.cts 拆成 internal/tool/*；请把该入口改成 .ts。",
+            "无法把 .mjs/.cjs/.mts/.cts 拆成 internal/tool/*；请把该入口改成 .js 或 .ts。",
         );
       }
       if (edits.length === 0) {
@@ -659,9 +885,10 @@ export function toolImportGuard(options: {
       for (const edit of edits) {
         rewritten = rewritten.slice(0, edit.start) + edit.text + rewritten.slice(edit.end);
       }
-      // 不返回 map：host 构建当前不产 sourcemap（buildHostEntries 未开该选项）。
-      // 将来若开启，这里需要把逐条替换合成进上一段插件交来的映射。
-      return { code: rewritten };
+      // 显式 map: null 而不是省略这一位：本插件的替换是按 AST 偏移重排的纯文本，
+      // 还没有与上一段插件交来的映射合成；写 null 是「本插件不提供映射」的明确表态，
+      // 省略则读起来像「还没想」。将来若要产 sourcemap，这里得把逐条替换合成进去。
+      return { code: rewritten, map: null };
     },
   };
 }

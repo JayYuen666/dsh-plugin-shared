@@ -81,16 +81,21 @@ export interface ToolCallRecord {
    *
    * 非 JSON 对象（Date、Map、TypedArray 等）已被克隆隔离，但内部槽无法由 `Object.freeze`
    * 锁住，不声称冻结；根参数不是普通对象时按空对象处理。函数、Proxy 等不可结构化克隆的
-   * 值会让整条参数按空对象处理——工具参数的线上契约是 JSON，畸形输入不得把异常抛进证据链。
+   * 值会让整条参数按空对象处理**并把 `badArguments` 置真**——工具参数的线上契约是 JSON，
+   * 畸形输入不得把异常抛进证据链，但也不能伪装成「这通调用没有参数」。
    */
   readonly arguments: Readonly<Record<string, unknown>>;
   /**
    * arguments **原文是字符串、且 JSON 语法非法**。
    *
-   * 只对 `tool/call` 的原始 JSON 文本成立：PTC 的 arguments 官方已归一化，本模块不在
-   * 其上做 JSON.parse，所以永远不会因此置 true。合法 JSON 标量、缺失值、非字符串
-   * 非对象都不置 true——消费方对“解析成功却非对象”有自己的记录/跳过策略（例如路径
-   * 留空），共享层不替它收紧。调用方据此保留各自语义。
+   * 两种成因：`tool/call` 的原始 JSON 文本语法非法；或参数对象做不了深快照（含函数、
+   * Proxy 等 `structuredClone` 拒绝的值）。后者原先是静默的——参数退化成 `{}` 而标记仍然
+   * 是 false，消费方看到的是「这通调用没有参数」而不是「参数读不出来」，后果差得很远
+   *（前者会被记成一次没有路径的编辑）。
+   *
+   * PTC 的 arguments 官方已归一化，本模块不在其上做 JSON.parse，所以不会因语法**置真**。
+   * 合法 JSON 标量、缺失值、非字符串非对象都不置 true——消费方对“解析成功却非对象”
+   * 有自己的记录/跳过策略（例如路径留空），共享层不替它收紧。调用方据此保留各自语义。
    */
   readonly badArguments: boolean;
   /**
@@ -343,19 +348,24 @@ function snapshotMeta(raw: unknown): ToolResultMeta | undefined {
  * 参考 lodash `baseClone` / `cloneDeep` 的边界后不再手写递归复制：循环引用、稀疏数组、
  * `__proto__` 自有键、Date / Map / Set / ArrayBuffer 视图都由平台算法覆盖，避免自写
  * 克隆在这些形状上产生偏差。`structuredClone` 对函数、Proxy 等不可结构化值会抛
- * `DataCloneError`，这里按空参数处理——工具参数的线上契约是 JSON，畸形输入不应把异常
- * 抛进证据链。
+ * `DataCloneError`，这里按空参数处理并**回一个 false 的成功位**——工具参数的线上契约是
+ * JSON，畸形输入不应把异常抛进证据链；但「快照失败」与「参数就是空的」必须可区分，
+ * 否则消费方看到的是「这通调用没有参数」而不是「参数读不出来」（前者会被记成一次没有
+ * 路径的编辑）。区分方式由调用方把 `cloned` 折进 `badArguments`。
  */
-function snapshotArguments(raw: Record<string, unknown>): Readonly<Record<string, unknown>> {
+function snapshotArguments(raw: Record<string, unknown>): {
+  readonly arguments: Readonly<Record<string, unknown>>;
+  readonly cloned: boolean;
+} {
   try {
     const snapshot = structuredClone(raw);
     if (!isPlainRecord(snapshot)) {
-      return {};
+      return { arguments: {}, cloned: true };
     }
     freezeSnapshot(snapshot, new WeakSet<object>());
-    return snapshot;
+    return { arguments: snapshot, cloned: true };
   } catch {
-    return {};
+    return { arguments: {}, cloned: false };
   }
 }
 
@@ -364,9 +374,12 @@ function snapshotArguments(raw: Record<string, unknown>): Readonly<Record<string
  *
  * 无效参数标记与解析必须同一次读：两件事都建立在「JSON.parse 抛没抛」上，拆成两个函数就得把
  * 同一串 JSON 解析两遍（同一份入参两次解析，第一次的抛错与否恰好决定第二次的结论）。
- * 判断是「仅当字符串 JSON **语法非法**」——合法 JSON 非对象（`"42"`）、undefined/数字/对象
- * 一律不标：既有消费方对 JSON.parse 抛错判"不入记录"，但对"解析成功却非对象"仍记录（路径
- * 留空）。不能把"非对象"也划进无效参数：多划进去一种，等于替消费方改了检查的宽严。
+ * 语法那一支仍是「仅当字符串 JSON **语法非法**」——合法 JSON 非对象（`"42"`）、
+ * undefined/数字/对象一律不标：既有消费方对 JSON.parse 抛错判"不入记录"，但对"解析成功却
+ * 非对象"仍记录（路径留空）。不能把"非对象"也划进无效参数：多划进去一种，等于替消费方改了
+ * 检查的宽严。另一支是**快照失败**（`structuredClone` 拒绝函数、Proxy 等）：那一支过去被
+ * 吞成 `{}` 且不标记，消费方于是把「参数读不出来」当成「没有参数」，编辑台账会记下一条没有
+ * 路径的编辑——所以它归入 badArguments，与「语法非法」同一个读法：这条调用的参数不可信。
  *
  * 模块私有：`tool/call` 的记录经 `callRecordOf` 走这一处，外部消费方拿到的
  * `toolEventRowsOf` 记录里已经带好 `arguments` / `badArguments`，不需要也不应该自己再解析。
@@ -377,18 +390,21 @@ function readCallArguments(raw: unknown): ArgumentsView {
   if (typeof raw === "string") {
     try {
       const parsed: unknown = JSON.parse(raw);
-      return {
-        arguments: isRecord(parsed) ? snapshotArguments(parsed) : {},
-        badArguments: false,
-      };
+      if (!isRecord(parsed)) {
+        // 解析成功却非对象：参数映射为空，但 JSON 本身是合法的，不标记（见上面的宽严说明）。
+        return { arguments: {}, badArguments: false };
+      }
+      const snapshot = snapshotArguments(parsed);
+      return { arguments: snapshot.arguments, badArguments: !snapshot.cloned };
     } catch {
       return { arguments: {}, badArguments: true };
     }
   }
-  return {
-    arguments: isRecord(raw) ? snapshotArguments(raw) : {},
-    badArguments: false,
-  };
+  if (!isRecord(raw)) {
+    return { arguments: {}, badArguments: false };
+  }
+  const snapshot = snapshotArguments(raw);
+  return { arguments: snapshot.arguments, badArguments: !snapshot.cloned };
 }
 
 /**
@@ -400,10 +416,13 @@ function readCallArguments(raw: unknown): ArgumentsView {
  * 参数格式由事件来源决定，不能从 `typeof raw === "string"` 推断。
  */
 function readPtcArguments(raw: unknown): ArgumentsView {
-  return {
-    arguments: isRecord(raw) ? snapshotArguments(raw) : {},
-    badArguments: false,
-  };
+  if (!isRecord(raw)) {
+    return { arguments: {}, badArguments: false };
+  }
+  // 快照失败仍要标出来：PTC 的参数不是待解析文本，所以「语法非法」这一支不存在，但
+  // 「读不出来」与「没有参数」的区分同样成立。
+  const snapshot = snapshotArguments(raw);
+  return { arguments: snapshot.arguments, badArguments: !snapshot.cloned };
 }
 
 /** 调用类事件（tool/call 与 PTC 子调用开始）→ 记录；其余返回 undefined。

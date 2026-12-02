@@ -12,6 +12,8 @@ const UNRENDERABLE = "<unrenderable value>";
 const CIRCULAR = "<circular cause>";
 /** 无可读 message 的普通对象由 String() 处理后的样子。 */
 const OBJECT_STRING = "[object Object]";
+/** 超出帧数上限之后的截断文本（与 lib/errors.ts 的 TRUNCATED_FRAME 同字面）。 */
+const TRUNCATION_MARK = "<更多 cause 已省略>";
 
 describe("errorText（unknown 错误的界面文本归一）", () => {
   it("本域 Error 取 message；非对象值按 String() 兜底", () => {
@@ -32,6 +34,10 @@ describe("errorText（unknown 错误的界面文本归一）", () => {
     assert.equal(errorText(named), "有 message，走不到回退");
     named.message = "";
     assert.equal(errorText(named), "NamedFailure");
+    // 两级回退都落空时（子类把 name 也置空、或运行期取不到）交给字面量：界面宁可看到
+    // "Error" 也不能看到空白。
+    named.name = "";
+    assert.equal(errorText(named), "Error");
   });
 
   it("跨 realm 的 Error 取自有 message，不吃 instanceof", () => {
@@ -129,12 +135,18 @@ describe("errorText（unknown 错误的界面文本归一）", () => {
     assert.equal(errorText(new Error("外", { cause: hostile })), `外: ${UNRENDERABLE}`);
   });
 
-  it("超深的 cause 链撞上栈上限时降级成占位文本，而不是把 RangeError 抛给调用方", () => {
-    // `path` 那个 Set 只拦**环**，不拦深度：一条 5 万层的链是有限无环的，递归会一路走到
-    // 栈溢出。栈溢出抛出的 RangeError 恰好落在每个 render 帧自己的 try 里，于是最深那一节
-    // 变成占位文本、外层照样拼完——实测 5 万层输出 35708 字、耗时 52ms、不抛。
-    // 这条要固定的是"不抛"：errorText 的调用点全在 catch 之后（通知、面板、日志），
-    // 一旦它自己抛，宿主就再也拿不到那句人读文本了。
+  it("超深的 cause 链无论如何都不把异常抛给调用方", () => {
+    // 这条只固定「不抛」这一条**环境无关**的契约：errorText 的调用点全在 catch 之后
+    //（通知、面板、日志），一旦它自己抛，宿主就再也拿不到那句人读文本了。
+    //
+    // 刻意**不**断言「一定降级成占位文本」：那取决于运行时栈上限（Node/V8 版本、
+    // `--stack-size`、是否开覆盖率插桩都会动它），也取决于实现还走不走递归。实现改成
+    // 迭代、或机器栈更大时，5 万层会被完整渲染——旧断言在那种情况下恒假，把「行为更好」
+    // 判成红。所以降级与完整渲染都算通过，只要求两端之一：要么一路拼到最内层，要么某一节
+    // 换成占位文本。
+    //
+    // `path` 那个 Set 只拦**环**，不拦深度：一条 5 万层的链是有限无环的，实测在这里
+    // 输出 35708 字、耗时 52ms、不抛。
     let deep: Error = new Error("leaf");
     for (let level = 0; level < 50_000; level += 1) {
       deep = new Error(`L${String(level)}`, { cause: deep });
@@ -144,8 +156,13 @@ describe("errorText（unknown 错误的界面文本归一）", () => {
       rendered = errorText(deep);
     });
     assert.equal(typeof rendered, "string");
-    assert.ok(rendered.includes(UNRENDERABLE), "爆栈那一节降级为占位文本");
     assert.ok(rendered.startsWith("L49999: "), "最外层仍按原样渲染");
+    assert.ok(
+      rendered.endsWith(": leaf") ||
+        rendered.includes(UNRENDERABLE) ||
+        rendered.includes(TRUNCATION_MARK),
+      "要么一路拼到最内层，要么某一节降级/截断——三者都不抛就是这份契约的全部要求",
+    );
   });
 
   it("中等深度的 cause 链完整渲染到最内层（别让上面那条把正常深度也钉成降级）", () => {
@@ -156,6 +173,39 @@ describe("errorText（unknown 错误的界面文本归一）", () => {
     const rendered = errorText(deep);
     assert.ok(rendered.endsWith(": leaf"), "由外到内一路拼到最内层");
     assert.ok(!rendered.includes(UNRENDERABLE), "这个深度不该触发降级");
+  });
+});
+
+describe("跨 realm 与菱形共享的截断", () => {
+  it("跨 realm 的 Error 也沿 cause 链渲染，不在跨 realm 分支提前收口", () => {
+    // 文件头第 4 条要覆盖的正是跨 realm 场景：`instanceof` 恒为 false，旧实现在这里直接
+    // `return owned`，于是第 1、2 条（cause 链、AggregateError 成员）在 vm / worker /
+    // iframe 抛来的错误上整条失效——只渲染成最外层那句 message。
+    const foreign = vm.runInNewContext(`
+      const inner = new Error("内层原因");
+      const outer = new Error("外层失败", { cause: inner });
+      outer;
+    `) as Error;
+    assert.equal(errorText(foreign), "外层失败: 内层原因");
+    const aggregated = vm.runInNewContext(`
+      const a = new Error("第一条");
+      const b = new Error("第二条");
+      new AggregateError([a, b], "批量失败");
+    `) as AggregateError;
+    assert.equal(errorText(aggregated), "批量失败 [第一条; 第二条]");
+  });
+
+  it("菱形共享的 cause 子树不会按 2^n 展开：帧数超出上限后改用截断文本", () => {
+    // 每层都是 `new AggregateError([shared, shared], …)`：没有环（环检测挡不住它），
+    // 但节点数随层数翻倍。16 层就是 65536 次渲染，而调用点全在 catch 之后的通知/日志路径上。
+    let shared: Error = new Error("叶子");
+    for (let level = 0; level < 16; level += 1) {
+      shared = new AggregateError([shared, shared], `L${String(level)}`);
+    }
+    const rendered = errorText(shared);
+    assert.ok(rendered.includes(TRUNCATION_MARK), "超出上限的帧要点名截断");
+    assert.ok(rendered.startsWith("L15"), "最外层仍按原样渲染");
+    assert.ok(rendered.length < 200_000, "渲染结果必须被限流住，不能按 2^n 展开");
   });
 });
 
