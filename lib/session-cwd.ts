@@ -76,6 +76,7 @@ export function sessionWorkingDirectory(
         ? Reflect.apply(readService, agent?.ctx, ["workingDirectory"])
         : undefined;
   } catch {
+    // gates-allow: ctx.get 读取可能抛错，按服务缺席处理
     service = undefined;
   }
   if (session !== undefined && isWorkingDirectory(service)) {
@@ -83,6 +84,7 @@ export function sessionWorkingDirectory(
     try {
       live = service.get?.(session);
     } catch {
+      // gates-allow: workingDirectory 读取失败按无值处理
       live = undefined;
     }
     if (typeof live === "string" && live.length > 0) {

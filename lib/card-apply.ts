@@ -249,6 +249,7 @@ export function claimApply(ctx: CardApplyCtx, flag: string, label: string): bool
         try {
           releaseClaim(globalThis, flag, token, previous);
         } catch {
+          // gates-allow: effect 清理中标记复位失败会连累同 fiber 其余清理
           // 见上：槽已不可恢复，抛出只会连累同 fiber 的其余清理。
         }
       },
@@ -263,6 +264,7 @@ export function claimApply(ctx: CardApplyCtx, flag: string, label: string): bool
     try {
       releaseClaim(globalThis, flag, token, previous);
     } catch (rollbackError) {
+      // gates-allow: 回滚失败挂到原始错误的 cause，主错误仍上抛
       // 保留原始注册错误作为主错误；回滚错误挂到它的 cause 上，两个都可诊断。
       // Reflect.set 在不可扩展对象上返回 false 而不是抛出——诊断字段挂不上时也不能改抛，
       // 否则回滚失败的次生错误仍会盖掉原始注册错误。

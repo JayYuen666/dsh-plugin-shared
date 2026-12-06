@@ -37,6 +37,7 @@ function memberOf(value: object, key: "stateOf" | "dispose"): unknown {
   try {
     member = Reflect.get(value, key);
   } catch {
+    // gates-allow: Reflect.get 可能被 Proxy 抛错，按成员缺席处理
     member = undefined;
   }
   return member;

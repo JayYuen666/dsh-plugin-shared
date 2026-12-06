@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "gates": {
+    "coverage": {
+      "count": 0,
+      "items": []
+    },
+    "dep-cycles": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "format": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "io-catch": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "relative-escapes": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "runtime-ddl": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "secrets": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "silent-catch": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "silent-skip": {
+      "count": 0,
+      "reason": "静态命中都来自测试夹具：验证 .skip 字形命中与解析失败分支",
+      "items": [],
+      "counts": {
+        "skipIf": 1,
+        ".skip": 2
+      }
+    },
+    "test-registration": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    },
+    "type-escapes": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": [],
+      "counts": {
+        "any": 0,
+        "as-unknown-as": 27,
+        "ts-ignore": 0,
+        "ts-expect-error": 8
+      }
+    },
+    "typecheck": {
+      "count": 0,
+      "reason": "初始基线（人工确认）",
+      "items": []
+    }
+  },
+  "unchecked": {
+    ".gitattributes": "ebd1bda8a6256531",
+    ".github/CODEOWNERS": "b626754a5638cca2",
+    ".github/scripts/npm-token.sh": "0302c129350767ea",
+    ".gitignore": "ce43c16824aefaef",
+    ".npmrc": "1cdcae77a61c7476",
+    "LICENSE": "53c0f6f2e3abfb97",
+    "pnpm-lock.yaml": "63f60a62d94b9cb7"
+  }
+}

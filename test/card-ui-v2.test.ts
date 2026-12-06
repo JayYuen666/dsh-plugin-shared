@@ -393,6 +393,7 @@ describe("dataTable", () => {
     } finally {
       Object.defineProperty(globalThis, "innerWidth", { value: realWidth, configurable: true });
       Object.defineProperty(globalThis, "innerHeight", { value: realHeight, configurable: true });
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       delete (cell as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect;
       await view.unmount();
     }
@@ -588,6 +589,7 @@ describe("dataTable", () => {
     } finally {
       Object.defineProperty(globalThis, "innerWidth", { value: realWidth, configurable: true });
       Object.defineProperty(globalThis, "innerHeight", { value: realHeight, configurable: true });
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       delete (cell as unknown as { getBoundingClientRect?: unknown }).getBoundingClientRect;
       await view.unmount();
     }

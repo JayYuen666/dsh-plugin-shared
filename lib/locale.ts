@@ -94,6 +94,7 @@ export function resolveLocalePreference(described: unknown): Locale {
         ? described[LOCALE_PREFERENCE_FIELD]
         : undefined;
   } catch {
+    // gates-allow: 宿主偏好字段可能被 Proxy 抛错，按缺席处理
     raw = undefined;
   }
   return resolveLocale(raw);

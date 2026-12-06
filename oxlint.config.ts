@@ -65,16 +65,23 @@ export default definePluginConfig({
   offReasons: {
     "sonarjs/no-duplicate-string": {
       kind: "仅限特定文件",
-      measured: 24,
-      note: "用例里的字段名与文案是测试数据，24 处重复最高 45 次；抽成常量会把断言与夹具拆散，阈值放到 50 才清零则等于失效",
+      measured: 75,
+      note: "用例里的字段名、夹具正文与关卡名是测试数据，重复最高 45 次；抽成常量会把断言与夹具拆散，阈值放到 50 才清零则等于失效（含门禁引擎两个用例文件）",
     },
   },
   // 只登记真正会出现在标题开头的技术名。每登记一条就多一片免检范围（命中前缀即整条标题免检），
   // 所以陈旧的条目必须删掉，而这一条不许靠人工巡检——test/oxlint-prefixes.test.ts 拿本表
   // 与 `test/` 里真实标题的双向镜像比对，多写一条（无对应标题）与漏写一条（标题大写起头却
   // 没登记）都判红。名单本身只收「标题确实以这个完整术语开头」的名字。
+  // 漏登记时 vitest/prefer-lowercase-title 会把「POSIX 权限」这类标题判成大写起头；多登记则
+  // 被下面的守卫判红。类型检查门改成 adapter 驱动之后，「Found N errors」形态的标题没有了；
+  // 覆盖率门改读 summary 之后，按 DA / LF 行命名的用例也整段重写掉了 —— 两组前缀都随之删除。
+  // 门禁门名走语义短名（typecheck、silent-skip 等，全小写），不再需要前缀豁免。
   titlePrefixes: [
+    "BOM",
     "Field",
+    "GitHub",
+    "HTML",
     "InfoTip",
     "ListField",
     "NaN",
@@ -84,6 +91,8 @@ export default definePluginConfig({
     "Proxy",
     "SecretField",
     "SelectField",
+    "SIGTERM",
+    "Tailwind",
     "TextField",
     "ToggleCell",
     "Windows",

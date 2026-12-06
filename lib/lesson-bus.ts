@@ -62,6 +62,7 @@ async function drainOwnFailure(thenable: PromiseLike<unknown>): Promise<void> {
   try {
     await thenable;
   } catch (error) {
+    // gates-allow: 失败处理自身失败只能记日志，避免盖掉原始失败
     logOwnFailure(error);
   }
 }
@@ -88,6 +89,7 @@ function settleFailure(reason: unknown, onFailure: (reason: unknown) => unknown)
       void drainOwnFailure(settled);
     }
   } catch (error) {
+    // gates-allow: 失败处理自身失败只能记日志，避免盖掉原始失败
     logOwnFailure(error);
   }
 }
@@ -108,6 +110,7 @@ async function drainRejection(
   try {
     await thenable;
   } catch (error) {
+    // gates-allow: settleFailure 统一记日志后不再外抛，见函数注释
     settleFailure(error, onFailure);
   }
 }
@@ -130,6 +133,7 @@ export function settleLessonCall(
       void drainRejection(settled, onFailure);
     }
   } catch (error) {
+    // gates-allow: drainRejection 把拒绝交给同一失败出口
     settleFailure(error, onFailure);
   }
 }

@@ -40,6 +40,7 @@ async function drainFailure(settled: PromiseLike<unknown>): Promise<void> {
   try {
     await settled;
   } catch {
+    // gates-allow: drainFailure 的唯一职责是标记拒绝已处理，避免未处理拒绝
     // 忽略：见 killProc 的 JSDoc
   }
 }
@@ -137,6 +138,7 @@ export function killProc(proc: KillableProcess): void {
       void drainFailure(settled);
     }
   } catch {
+    // gates-allow: kill() 同步抛错属清理失败，没有可行动下一步
     // 忽略
   }
 }

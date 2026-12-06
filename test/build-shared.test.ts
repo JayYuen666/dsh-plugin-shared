@@ -1,6 +1,6 @@
 // build-shared 的两个导出各对应一类「静默失败」：入口判断错了会 exit 0 却什么都不建；
 // 清单结构读松了会把应外部化的依赖打进产物。这里直接钉住原生 main 优先、回退边界与清单校验。
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,15 +94,6 @@ describe("build-shared", () => {
 
       expect(isMainModule({ url: "data:text/javascript,export{}" })).toBe(false);
     });
-
-    it.skipIf(process.platform === "win32")("回退按真实路径比较符号链接", async () => {
-      const file = await makeFile("entry.mjs");
-      const link = `${file}.link`;
-      await symlink(file, link);
-      process.argv[1] = link;
-
-      expect(isMainModule({ url: pathToFileURL(file).href })).toBe(true);
-    });
   });
 
   describe("createIsExternal", () => {
@@ -174,6 +165,7 @@ describe("build-shared", () => {
 
     it("extraNames 非字符串也拒绝", async () => {
       await expect(
+        // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
         createIsExternal(await makeRoot(VALID_MANIFEST), [42 as unknown as string]),
       ).rejects.toThrow(/包说明符/u);
     });

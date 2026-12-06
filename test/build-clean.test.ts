@@ -77,6 +77,7 @@ describe("build-clean", () => {
     const bad = ["dist", "./dist", "", undefined, null];
     await Promise.all(
       bad.map((value) =>
+        // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
         assert.rejects(cleanDist(value as unknown as string), {
           name: "TypeError",
           message: /只接受绝对路径/u,
@@ -116,6 +117,7 @@ describe("build-clean", () => {
   });
 
   it("完整构建的第一条命令是清理，且不再依赖 prebuild", async () => {
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const manifest = JSON.parse(
       await readFile(new URL("../package.json", import.meta.url), "utf8"),
     ) as unknown as { scripts?: Record<string, string> };

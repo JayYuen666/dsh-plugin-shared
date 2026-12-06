@@ -1,13 +1,45 @@
-import { createElement } from "react";
+import { Fragment, createElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { Badge } from "./badge.ts";
 import { hasContent } from "./empty.ts";
 import { InfoTip } from "./field.ts";
 import { hasText } from "./text.ts";
 
+/** 数组类型守卫：`Array.isArray` 会把 ReactNode 收成 any[]，这里把结果重新声明成 ReactNode[]。 */
+function isNodeArray(value: ReactNode): value is ReactNode[] {
+  return Array.isArray(value);
+}
+
+/** 把一个可能嵌套的 children 节点转成「同一层位置上的稳定节点」。
+ *
+ *  为什么不是摊平：把数组摊进父级会改变后续兄弟节点的位置，父级一重渲染
+ *  （例如模板列表多了一条）后面的 `ImportPanel` 就被当成新节点重挂，局部状态
+ *  （导入回执）随之丢失。这里保留每个数组原来的层级，只把它包成带固定 key 的
+ *  `Fragment`；数组内部仍按位置展开，React 的列表 key 警告因此消失。
+ * @param node - 当前子节点
+ * @param index - 它在当前这一层的位置，用来生成稳定的 group key
+ * @returns 非数组原样返回；数组返回一个 keyed Fragment
+ */
+function keyedNode(node: ReactNode, index: number): ReactNode {
+  if (!isNodeArray(node)) {
+    return node;
+  }
+  return createElement(
+    Fragment,
+    { key: `group-${index}` },
+    ...node.map((child, childIndex) => keyedNode(child, childIndex)),
+  );
+}
+
+/** 把 children 变成可展开的顶层节点列表；嵌套数组保持层级，只补 key。 */
+function childList(children: ReactNode): ReactNode[] {
+  const list = isNodeArray(children) ? children : [children];
+  return list.map((child, index) => keyedNode(child, index));
+}
+
 /** 设置卡根容器：无外框、纵向排列。 */
 export function CardForm(props: { children?: ReactNode | undefined }): ReactElement {
-  return createElement("div", { className: "dsu-form" }, props.children);
+  return createElement("div", { className: "dsu-form" }, ...childList(props.children));
 }
 
 /** 小节：分隔线 + 标题（可带说明按钮、计数徽章、节级开关与右侧动作位）。
@@ -57,19 +89,19 @@ export function Section(props: {
         ? createElement("div", { className: "dsu-sectionActions" }, props.toggle, props.actions)
         : null,
     ),
-    props.children,
+    ...childList(props.children),
   );
 }
 
 /** 紧凑栅格：只用于工具开关这类重复布尔项。 */
 export function FieldGrid(props: { children?: ReactNode | undefined }): ReactElement {
-  return createElement("div", { className: "dsu-grid" }, props.children);
+  return createElement("div", { className: "dsu-grid" }, ...childList(props.children));
 }
 
 /** 双列字段栅格：并排两组 Field（标签在上、控件在下），窄屏折单列。
  *  只放 Field 系组件——栅格假定子项是 `.dsu-field`，别的节点会失去 `margin: 0 -8px` 那一档对齐。 */
 export function FieldTwoCol(props: { children?: ReactNode | undefined }): ReactElement {
-  return createElement("div", { className: "dsu-fieldCols" }, props.children);
+  return createElement("div", { className: "dsu-fieldCols" }, ...childList(props.children));
 }
 
 /** 一行状态 chips，以 `·` 分隔。

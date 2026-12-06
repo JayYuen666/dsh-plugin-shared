@@ -118,6 +118,7 @@ if (isMainModule(import.meta)) {
   try {
     await main();
   } catch (error) {
+    // gates-allow: 顶层入口 catch 以 process.exitCode=1 收尾，退出码就是构建脚本的处置出口
     console.error(error);
     process.exitCode = 1;
   }

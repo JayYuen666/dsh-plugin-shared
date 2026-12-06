@@ -975,6 +975,7 @@ export function lowerStandardDecorators(
     try {
       rmSync(tempRoot, { recursive: true, force: true });
     } catch {
+      // gates-allow: finally 清理失败不替换调用的真实结局
       // 刻意吞掉：见上。
     }
   }

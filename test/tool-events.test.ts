@@ -833,6 +833,7 @@ describe("scanToolEvents 坏事件容忍", () => {
     resetSeq();
     // 曾按 `event?.data` 读，改写为判别联合时丢了这层：null 会在读 .data 时抛 TypeError，
     // 把「零星坏事件不抛错」的约定打断在检查路径上。此用例固定它。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const withNull = [
       null,
       call("n1", "edit", '{"file_path":"/n.ts"}'),

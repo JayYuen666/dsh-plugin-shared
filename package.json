@@ -1,6 +1,6 @@
 {
   "name": "@jayyuen66/dsh-plugin-shared",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "dsh 自研插件的共享工具库：tool 事件流记账、卡片草稿/差异/UI 组件、项目键与 locale、作业结局、路径/数值/CLI 安全与代理对安全截断等跨仓公共件。宿主半由各插件 import；客户端半以 ./client 共享行由插件 patch 启用，该供应行必须保持开启——停用后各插件设置卡会失去组件供应",
   "keywords": [
     "cordis",
@@ -47,6 +47,10 @@
       "browser": "./dist/tool-browser.js",
       "default": "./dist/tool.js"
     },
+    "./tool/gates": {
+      "types": "./dist/types/gates.d.ts",
+      "default": "./dist/tool/gates.js"
+    },
     "./internal/tool/*": {
       "types": "./dist/types/*.d.ts",
       "default": "./dist/*.js"
@@ -89,6 +93,7 @@
     },
     "./config/tsconfig.base.json": "./config/tsconfig.base.json",
     "./config/tsconfig.client.base.json": "./config/tsconfig.client.base.json",
+    "./config/markdownlint.json": "./config/markdownlint.json",
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -101,29 +106,37 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "oxlint .",
     "test": "vitest run --coverage",
-    "check": "npm run --loglevel=warn typecheck && npm run --loglevel=warn lint && npm run --loglevel=warn build && npm run --loglevel=warn test && npm run --loglevel=warn fmt:check",
+    "check:pre": "node scripts/gates.mjs run --pre",
+    "check:post": "node scripts/gates.mjs run --post",
+    "check:gates": "node scripts/gates.mjs run --all",
+    "check:close": "node scripts/gates.mjs run --close",
+    "check:report": "node scripts/gates.mjs run --report",
+    "check": "npm run --loglevel=warn check:pre && npm run --loglevel=warn build && npm run --loglevel=warn test && npm run --loglevel=warn check:post",
+    "check:ci": "npm run --loglevel=warn check:pre && npm run --loglevel=warn build && npm run --loglevel=warn test",
     "fmt:check": "oxfmt --check .",
     "fmt": "oxfmt .",
     "prepare": "npm run --loglevel=warn build"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-fs-patch": "0.2.3-alpha.3"
+    "@deepseek-ai/dsh-fs-patch": "0.2.3-alpha.4",
+    "github-slugger": "2.0.0",
+    "markdown-it": "15.0.3"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.2.0-alpha.2",
-    "@deepseek-ai/dsh-brand": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-error": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-jobs": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-llm": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-output-retention": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-scope": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-session": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-shell": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tool-registry-ptc": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.3",
-    "@deepseek-ai/dsh-util-values": "0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "@deepseek-ai/dsh-brand": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-error": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-jobs": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-output-retention": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-scope": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-shell": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tool-registry-ptc": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-typert-protocol": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-util-values": "0.2.3-alpha.4",
     "@e18e/eslint-plugin": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
@@ -134,27 +147,30 @@
     "eslint-plugin-zod": "catalog:",
     "fast-check": "4.11.0",
     "happy-dom": "catalog:",
+    "markdownlint-cli2": "catalog:",
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "rolldown": "catalog:",
+    "shellcheck-wasm": "catalog:",
+    "svglint": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "^4.2.0-alpha.2",
-    "@deepseek-ai/dsh": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-jobs": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-output-retention": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-session": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-shell": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tool-registry-ptc": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.3",
-    "@deepseek-ai/dsh-typert-protocol": "^0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "^4.2.0-alpha.3",
+    "@deepseek-ai/dsh": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-locale": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-jobs": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-output-retention": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-session": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-shell": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tool-registry-ptc": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-typert-protocol": "^0.2.3-alpha.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
@@ -198,8 +214,8 @@
   },
   "icon": "icon.svg",
   "engines": {
-    "dsh": "^0.2.3-alpha.3",
-    "node": "^24.22.3 || >=26.13.1"
+    "dsh": "^0.2.3-alpha.4",
+    "node": ">=24.22.3"
   },
   "dsh": {
     "client": {

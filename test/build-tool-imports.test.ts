@@ -61,6 +61,7 @@ function guardWithFakeAst(ast: Record<string, unknown>): TransformHook {
   const { factory } = recordingFactory();
   const [guard] = toolImportTransform({
     transformImports: factory,
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     parseAst: (() => ast) as unknown as typeof parseAst,
     toolMap: { fillPlaceholders: "placeholder" },
   });
@@ -357,6 +358,7 @@ describe("toolImportGuard() 的导入收窄", () => {
   it("ast 三路取值：meta.ast → this.parse → 注入的解析器，各走各的", () => {
     const fromMeta = countingGuard();
     const marker = parseAst(`const value = 1;`, { lang: "ts" }, SAMPLE_ID);
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     (fromMeta.transform as unknown as (code: string, id: string, meta: unknown) => unknown)(
       `const value = 1;`,
       SAMPLE_ID,
@@ -368,6 +370,7 @@ describe("toolImportGuard() 的导入收窄", () => {
     const fromHost = countingGuard();
     let hostParses = 0;
     const hostAst = parseAst(`const value = 1;`, { lang: "ts" }, SAMPLE_ID);
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     (fromHost.transform as unknown as (this: unknown, code: string, id: string) => unknown).call(
       {
         parse: () => {

@@ -77,6 +77,9 @@ const BARREL_EXEMPT = new Set([
   "session-projection.ts",
   // 限时竞速骨架：消费方按子路径取用（客户端内联 / 宿主外置两种取法）。
   "with-timeout.ts",
+  // 门禁引擎只走 `./tool/gates` 子路径：内部引 node:fs / node:child_process，
+  // 根 barrel 与客户端 bundle 都不得经它被拖进这些依赖。
+  "gates.ts",
 ]);
 
 describe("lib/index 聚合导出", () => {

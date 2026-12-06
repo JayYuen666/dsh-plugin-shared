@@ -22,6 +22,20 @@ import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { maskNonCode, renameWithRetry } from "./build-artifacts.ts";
 
+/** 删除可回收目录，把「删没删掉」如实交给调用方。
+ *  清理失败不抛：它既不能把一次已经成功的换入报成失败，也不能盖掉失败路径上的原始 error。
+ *  @param target - 要删除的绝对路径
+ *  @returns true = 已删除；false = 删除失败，目录留给 OS 的临时目录清理
+ */
+async function cleanupQuietly(target: string): Promise<boolean> {
+  try {
+    await rm(target, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** 声明构建的配置。 */
 export interface TypesBuildOptions {
   /** 包根绝对路径（调用方的 `import.meta.dirname`）。 */
@@ -267,18 +281,14 @@ export async function buildDeclarations(options: TypesBuildOptions): Promise<str
       // 备份清理失败不能把一次**已经成功**的换入报成构建失败：外层 catch 会把这条路走成
       // 「声明产物换入失败」，而磁盘上的 types/ 其实是新的。清理是可回收动作，失败就留着，
       // 名字带 pid 与 uuid，不会覆盖任何东西，也不会进 git（`types.backup-*` 已随包忽略）。
-      await rm(backup, { recursive: true, force: true }).catch(() => {
-        /* 清理失败就留着，见上段注释：失败不可观测也不影响结论。 */
-      });
+      await cleanupQuietly(backup);
     }
     return files;
   } catch (error) {
     // 失败：清掉半成品，让上一次的 types/ 原样留着。带 pid + uuid 的 scratch 尤其不能漏——
     // 那是每次构建新建的目录，漏一次就在 `.tmp/` 里留一份完整声明树，且没有任何门禁看得见。
     // 清理自身失败时保留原始错因：把 `throw error` 换成清理异常等于丢掉真正的成因。
-    await rm(scratch, { recursive: true, force: true }).catch(() => {
-      /* 同上层：清理失败不能盖掉 error。 */
-    });
+    await cleanupQuietly(scratch);
     throw error;
   }
 }

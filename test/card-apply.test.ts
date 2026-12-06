@@ -13,6 +13,7 @@ interface EffectSpy {
 const CLAIM_LABEL = "test: claim";
 const EFFECT_FAILURE = "effect 注册失败";
 
+// type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
 const marker = globalThis as unknown as Record<string, unknown>;
 
 /** 测试自己造的键在用例末尾清掉；claim 正常路径会删键，这里负责清掉断言失败时的残留。 */

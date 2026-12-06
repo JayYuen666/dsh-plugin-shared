@@ -1,8 +1,9 @@
 // test/vitest-base.test.ts —— definePackageConfig 的合并行为。
 //
-// 覆盖率公共配置是四项 100% 阈值的关键保障：覆盖项必须逐键合并、`test` 里不许塞 `coverage`，
-// 这两条一旦松动，某个包的一次局部改配就会静默变成整组检查失效。这里把两条固定在运行期；
-// 统计范围的唯一来源约束（include 只由 coverageInclude 供给）固定在文末的编译期负向断言上。
+// 覆盖率公共配置只保证「产物齐全且统计范围唯一」：覆盖项必须逐键合并、`test` 里不许塞
+// `coverage`，这两条一旦松动，某个包的一次局部改配就会静默把产物或排除表换掉。四项 100%
+// 的判定不在这一层——它由 gates 的 coverage 门按同一份 coverage-summary.json 判，
+// 所以这里连阈值字段都不该存在（见文末编译期负向断言）。
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -18,15 +19,19 @@ const testBlockOf = (
 ): ReturnType<typeof definePackageConfig>["test"] => definePackageConfig(options).test;
 
 describe("definePackageConfig 的合并行为", () => {
-  it("公共配置完整：v8 provider、include 来自 coverageInclude、四项 100% 阈值", () => {
-    expect(testBlockOf({ coverageInclude: SHARED_INCLUDE })?.coverage).toMatchObject({
+  it("公共配置完整：v8 provider、include 含本仓声明与全源码，且不带 vitest 阈值", () => {
+    const coverage = testBlockOf({ coverageInclude: SHARED_INCLUDE })?.coverage;
+
+    expect(coverage).toMatchObject({
       provider: "v8",
-      include: SHARED_INCLUDE,
-      thresholds: { lines: 100, statements: 100, functions: 100, branches: 100 },
+      include: [...SHARED_INCLUDE, "**/*.{ts,tsx,mts,cts}"],
     });
+    // 阈值搬去 gates 之后，这一层再出现 thresholds 就等于同一个读数两个裁判：
+    // vitest 先按它判红或判绿，gates 的 coverage 门随后可能给出相反结论。
+    expect(Object.hasOwn(coverage ?? {}, "thresholds")).toBe(false);
   });
 
-  it("coverage 覆盖项逐键合并：改 reporter 不动 exclude 与阈值", () => {
+  it("coverage 覆盖项逐键合并：改 reporter 不动 exclude", () => {
     const coverage = testBlockOf({
       coverageInclude: SHARED_INCLUDE,
       coverage: { reporter: ["text"] },
@@ -34,21 +39,20 @@ describe("definePackageConfig 的合并行为", () => {
 
     expect(coverage?.reporter).toStrictEqual(["text"]);
     expect(coverage?.exclude).toContain("test/**");
-    expect(coverage?.thresholds).toStrictEqual({
-      lines: 100,
-      statements: 100,
-      functions: 100,
-      branches: 100,
-    });
   });
 
-  it("thresholds 之内也逐键合并：改一项不动其余三项", () => {
-    expect(
-      testBlockOf({
-        coverageInclude: SHARED_INCLUDE,
-        coverage: { thresholds: { lines: 90 } },
-      })?.coverage?.thresholds,
-    ).toStrictEqual({ lines: 90, statements: 100, functions: 100, branches: 100 });
+  it("阈值不在覆盖项的形状里：包内写一份就是第二个裁判", () => {
+    // 类型面已 Omit 掉 thresholds（见文末编译期负向断言）；这里用断言构造绕过类型，
+    // 钉住运行期那道具名拒绝：静默忽略不行，静默合并更不行——两种都会让读者以为
+    // 「这个包自己设了阈值且它生效了」。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
+    const sneaky = { thresholds: { lines: 90 } } as unknown as NonNullable<
+      PackageVitestOptions["coverage"]
+    >;
+
+    expect(() => testBlockOf({ coverageInclude: SHARED_INCLUDE, coverage: sneaky })).toThrow(
+      /thresholds 不允许/u,
+    );
   });
 
   it("test 字段照常透传，公共 include 不被挤掉", () => {
@@ -123,15 +127,16 @@ describe("definePackageConfig 的合并行为", () => {
     }
   });
 
-  it("覆盖项试图塞 include 也盖不掉统计范围：唯一来源仍是 coverageInclude", () => {
+  it("覆盖项试图塞 include 也盖不掉统计范围：本仓声明与全源码两段都保留", () => {
     // 类型面已 Omit 掉 include（见文末负向断言）；这里用断言构造绕过类型，钉合并顺序。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const sneaky = { include: ["other/**/*.ts"] } as unknown as NonNullable<
       PackageVitestOptions["coverage"]
     >;
 
     expect(
       testBlockOf({ coverageInclude: SHARED_INCLUDE, coverage: sneaky })?.coverage?.include,
-    ).toStrictEqual(SHARED_INCLUDE);
+    ).toStrictEqual([...SHARED_INCLUDE, "**/*.{ts,tsx,mts,cts}"]);
   });
 
   it("coverageInclude 为空数组即抛：统计范围塌成空集后四项 100% 照常通过，看似达标", () => {
@@ -144,20 +149,23 @@ describe("definePackageConfig 的合并行为", () => {
     );
   });
 
-  it("覆盖项里显式的 undefined 表示继承：lines 仍是 100，不会被当成「没有阈值」", () => {
+  it("覆盖项里显式的 undefined 表示继承：reporter 仍是基线那四项", () => {
     // 类型层 exactOptionalPropertyTypes 会拒绝字面量（见文末负向断言），但 JS 调用方与
-    // 经断言构造出来的对象仍会带 undefined。vitest 对 undefined 值是 skip，不是回退 100：
-    // 实测 66.66% 的行覆盖照常 exit 0，所以过滤必须发生在合并处。
-    const thresholds = {
-      lines: undefined,
+    // 经断言构造出来的对象仍会带 undefined。留下 undefined 会让 vitest 在启动期读到一个
+    // 空值（reporter 为空 = 一份产物都不落盘），所以过滤必须发生在合并处。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
+    const withUndefinedReporter = {
+      reporter: undefined,
     } as unknown as NonNullable<PackageVitestOptions["coverage"]>;
 
     expect(
-      testBlockOf({ coverageInclude: SHARED_INCLUDE, coverage: thresholds })?.coverage?.thresholds,
-    ).toStrictEqual({ lines: 100, statements: 100, functions: 100, branches: 100 });
+      testBlockOf({ coverageInclude: SHARED_INCLUDE, coverage: withUndefinedReporter })?.coverage
+        ?.reporter,
+    ).toStrictEqual(["text", "json-summary", "json", "lcov"]);
   });
 
   it("exclude 显式 undefined 同样按继承处理：否则启动期炸成 exclude is not iterable", () => {
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const withUndefinedExclude = {
       exclude: undefined,
     } as unknown as NonNullable<PackageVitestOptions["coverage"]>;
@@ -170,42 +178,63 @@ describe("definePackageConfig 的合并行为", () => {
   });
 
   // `null` 与 `undefined` 是同一个"没写"的两种写法，但合并层只认 `??` 与 `=== undefined`，
-  // 于是 null 一路穿透：`exclude: null` 让排除表整张消失（阈值却全留，是最危险的一档），
-  // `coverage: null` / `thresholds: null` 被静默当成没写，`test: null` 则在 `Object.hasOwn`
+  // 于是 null 一路穿透：`exclude: null` 让排除表整张消失（是最危险的一档），
+  // `coverage: null` / `reporter: null` 被静默当成没写，`test: null` 则在 `Object.hasOwn`
   // 上抛一句跟字段名无关的 `Cannot convert undefined or null to object`。
-  it("coverage / thresholds / exclude / test 显式 null 都按继承处理", () => {
+  it("coverage / reporter / exclude / test 显式 null 都按继承处理", () => {
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const allNull = {
       exclude: null,
-      thresholds: null,
+      reporter: null,
     } as unknown as NonNullable<PackageVitestOptions["coverage"]>;
     const config = definePackageConfig({
       coverageInclude: SHARED_INCLUDE,
       coverage: allNull,
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       test: null as unknown as NonNullable<PackageVitestOptions["test"]>,
     });
     const coverage = config.test?.coverage;
 
-    // 排除表整张消失等于把 test/ 与 node_modules/ 一起算进分母，四项 100% 立刻不成立。
+    // 排除表整张消失等于把 test/ 与 node_modules/ 一起算进分母，读数立刻虚低。
     // 期望值独立写死（不从实现读），逐条钉住基线那一份。
     expect(coverage?.exclude, "排除表被 null 顶掉了").toStrictEqual([
       "test/**",
-      "node_modules/**",
       "**/test/**",
+      "tests/**",
+      "**/tests/**",
+      "__tests__/**",
+      "**/__tests__/**",
+      "node_modules/**",
       "**/node_modules/**",
-      "build-client*",
-      "client.js",
-      "agents/**",
+      "dist/**",
+      "**/dist/**",
+      "coverage/**",
+      "**/coverage/**",
+      ".gates/**",
+      "**/.gates/**",
       "scripts/**",
+      "**/scripts/**",
+      "config/**",
+      "**/config/**",
+      "docs/**",
+      "**/docs/**",
+      "agents/**",
+      "**/agents/**",
+      "vitest.config.ts",
+      "**/vitest.config.ts",
+      "**/*.config.ts",
       "**/*.d.ts",
       "**/*.d.mts",
       "**/*.d.cts",
+      "**/*.test.*",
+      "**/*.spec.*",
+      "**/*.generated.*",
+      "lib/gates/**",
+      "build-client*",
+      "client.js",
     ]);
-    expect(coverage?.thresholds).toStrictEqual({
-      lines: 100,
-      statements: 100,
-      functions: 100,
-      branches: 100,
-    });
+    // 阈值这一位同样不能被 null 顶成「有一份自己的阈值」：它已经不在公共配置里了。
+    expect(Object.hasOwn(coverage ?? {}, "thresholds")).toBe(false);
   });
 
   it("test.server 覆盖不会挤掉共享包的内联规则：inline 只增不减", () => {
@@ -230,6 +259,7 @@ describe("definePackageConfig 的合并行为", () => {
   it("非数组非 true 的 inline 退回基线名单，不抛展开错误", () => {
     const server = testBlockOf({
       coverageInclude: SHARED_INCLUDE,
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       test: { server: { deps: { inline: false as unknown as true } } },
     })?.server;
     const inline = server?.deps?.inline;
@@ -323,10 +353,11 @@ describe("definePackageConfig 的合并行为", () => {
     }
   });
 
-  it("test.coverage 被拒绝：整块替换会让阈值与排除表静默消失", () => {
+  it("test.coverage 被拒绝：整块替换会让产物与排除表静默消失", () => {
     expect(() =>
       definePackageConfig({
         coverageInclude: SHARED_INCLUDE,
+        // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
         // @ts-expect-error 类型面已拒绝；这里故意绕过，钉运行期那一道具名报错
         test: { coverage: { reporter: ["json"] } },
       }),
@@ -338,20 +369,24 @@ describe("definePackageConfig 的合并行为", () => {
 // tsc 报 unused directive，本文件判定失败。指令只压紧邻一行，所以目标必须单行。
 export const rejectsIncludeInCoverage: PackageVitestOptions = {
   coverageInclude: [],
+  // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
   // @ts-expect-error include 不在覆盖项形状里：统计范围由 coverageInclude 单独供给
   coverage: { include: ["x"] },
 };
 
-// 显式 undefined 也被类型挡住：运行期按「继承」处理，但调用方不该有这个写法。
-export const rejectsUndefinedThreshold: PackageVitestOptions = {
+// 阈值整位不在覆盖项的形状里：覆盖率红线只有 gates 一处判据，vitest 这一层不接受
+// 任何形态的 thresholds（连显式 undefined 都落在 Omit 之外，所以同一行同时钉住两件事）。
+export const rejectsThresholdsInCoverage: PackageVitestOptions = {
   coverageInclude: [],
-  // @ts-expect-error exactOptionalPropertyTypes 不接受显式的 undefined 值
-  coverage: { thresholds: { lines: undefined } },
+  // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
+  // @ts-expect-error thresholds 不在覆盖项形状里：覆盖率红线由 gates 的 coverage 门判
+  coverage: { thresholds: { lines: 100 } },
 };
 
 // test 覆盖项不收 coverage：运行期另有一道具名拒绝。
 export const rejectsCoverageInTest: PackageVitestOptions = {
   coverageInclude: [],
+  // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
   // @ts-expect-error coverage 只能走顶层 coverage 参数，test 里不许出现
   test: { coverage: { reporter: ["json"] } },
 };

@@ -406,13 +406,22 @@ export async function buildHost() {
   // 在 import 期失败；同进程第二次构建也能看到 package.json 的新内容（外部化规则随之更新）。
   const isExternal = await createIsExternal(root);
   const rootGroup = await bundleGroup(entries, "[name].js", "[name]-[hash].js", isExternal);
+  // 门禁引擎只给 `./tool/gates` 子路径：它引 node:fs / node:child_process，
+  // 并进根 barrel 或客户端 bundle 会把宿主运行期拖进这些 node-only 依赖；
+  // 产物落 dist/tool/ 也不进 test/dist-size 的运行期预算（那道预算只量 dist 一层）。
+  const gatesGroup = await bundleGroup(
+    ["lib/gates.ts"],
+    "tool/[name].js",
+    "tool/[name]-[hash].js",
+    isExternal,
+  );
   const buildGroup = await bundleGroup(
     buildFacets.map((facet) => `lib/${facet}.ts`),
     "build/[name].js",
     "build/[name]-[hash].js",
     isExternal,
   );
-  const files = [...rootGroup.artifacts, ...buildGroup.artifacts];
+  const files = [...rootGroup.artifacts, ...gatesGroup.artifacts, ...buildGroup.artifacts];
 
   const toolFile = path.join(outDir, "tool.js");
   const tool = files.find(([file]) => file === toolFile);
@@ -570,6 +579,7 @@ if (isMainModule(import.meta)) {
   try {
     await main();
   } catch (error) {
+    // gates-allow: 顶层入口 catch 以 process.exitCode=1 收尾，退出码就是构建脚本的处置出口
     console.error(error);
     process.exitCode = 1;
   }

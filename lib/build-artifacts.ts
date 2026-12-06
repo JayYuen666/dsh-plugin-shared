@@ -364,6 +364,7 @@ export async function writeArtifact(target: string, text: string): Promise<void>
     try {
       await rm(scratch, { force: true });
     } catch {
+      // gates-allow: 清理草稿失败不盖住写入错因，外层已用 cause 重抛
       // 见上：清理失败不值得盖住错因。
     }
     throw new Error(`写产物失败：${target}（草稿 ${scratch}）：${String(error)}`, { cause: error });
@@ -679,6 +680,7 @@ export async function closeQuietly(bundle: CloseableBundle): Promise<void> {
   try {
     await bundle.close();
   } catch (error) {
+    // gates-allow: closeQuietly 只记日志，释放失败不改变构建结论
     console.error("释放 rolldown bundle 失败（不影响上面那条构建错因）:", error);
   }
 }

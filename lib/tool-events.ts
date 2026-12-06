@@ -19,7 +19,7 @@
 // 而不是靠注释照抄 d.ts 行号。PTC 两个变体同为官方面：载荷类型与 `SessionEventMap`
 // 增补都来自 `@deepseek-ai/dsh-tool-registry-ptc/types`（官方 types.d.ts 自带那份增补），
 // 本包不再自声明。alpha.3 把宿主包从 `dsh-tool-executor-ptc` 改名为 `dsh-tool-registry-ptc`；
-// `engines.dsh` 与各 dsh peer 都收在单条 `^0.2.3-alpha.3` 上，窗口里只有这一代宿主。
+// `engines.dsh` 与各 dsh peer 都收在单条 `^0.2.3-alpha.4` 上，窗口里只有这一代宿主。
 //
 // ⚠ PTC 类型面的跨包边界：本包发运的是 dist/types/*.d.ts，官方包
 // `@deepseek-ai/dsh-tool-registry-ptc/types` 的裸说明符会存活进
@@ -336,6 +336,7 @@ function snapshotMeta(raw: unknown): ToolResultMeta | undefined {
         meta = snapshot;
       }
     } catch {
+      // gates-allow: structuredClone 拒绝不可克隆值时按缺席处理，不打断证据链
       // structuredClone 拒绝函数、Proxy 等不可克隆值：按缺席处理，不打断证据链。
     }
   }

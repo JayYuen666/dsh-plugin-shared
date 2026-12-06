@@ -81,6 +81,7 @@ function readService(ctx: InstanceLockContext, key: string): unknown {
   try {
     found = ctx.get?.(key);
   } catch {
+    // gates-allow: ctx.get 是服务读取而非 I/O，抛错按服务缺席处理
     found = undefined;
   }
   return found;
@@ -106,6 +107,7 @@ function thrownTextOf(value: unknown): string {
       return rendered;
     }
   } catch {
+    // gates-allow: JSON.stringify 环引用/BigInt 时退回 errorText
     // 环引用 / BigInt / 抛错的 toJSON：交给 errorText 的不抛出口。
   }
   return errorText(value);
@@ -134,6 +136,7 @@ export function claimInstance(ctx: InstanceLockContext, key: string): boolean {
     // 成员调用而不是先取出函数：cordis 的 reflect 是对象方法，取出来会丢 `this`。
     registry.provide(key, {});
   } catch (error) {
+    // gates-allow: catch 只记录失败值，下方按是否重复注册统一上抛或让路
     failure = error;
   }
   if (failure === undefined) {

@@ -74,6 +74,7 @@ function memberOf(node: Record<string, unknown>, key: string): unknown {
   try {
     value = node[key];
   } catch {
+    // gates-allow: Proxy/getter 读取可能抛错，本函数承诺返回 undefined
     value = undefined;
   }
   return value;
@@ -103,6 +104,7 @@ function itemAt(value: readonly unknown[], index: number): unknown {
   try {
     item = value[index];
   } catch {
+    // gates-allow: Proxy/getter 读取可能抛错，本函数承诺返回 undefined
     item = undefined;
   }
   return item;

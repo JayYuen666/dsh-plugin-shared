@@ -136,6 +136,7 @@ describe("deriveProjectKey", () => {
 
   it("realpath 返回非字符串：不抛错，退回 resolve 结果", () => {
     const missing = {
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       realpath: (): string => undefined as unknown as string,
       sep: path.posix.sep,
     };

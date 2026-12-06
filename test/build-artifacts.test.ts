@@ -252,6 +252,7 @@ describe("单文件产物的输出守卫", () => {
   it("多项输出里的洞元素不会盖掉诊断：错误信息带项数与 <洞元素>", () => {
     // 修前这里读 item.type 会抛 TypeError，把「产出了 2 项输出」的诊断换成一条
     // Cannot read properties of undefined，排障时看不到输出清单。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const hole = [chunk(), undefined] as unknown as readonly OutputItem[];
     assert.throws(() => singleEntryChunk(hole, "entry.ts"), /2 项输出.*chunk:a\.js, <洞元素>/u);
   });
@@ -313,6 +314,7 @@ describe("单文件产物的输出守卫", () => {
   });
 
   it("输出项缺席（洞元素）按非 chunk 处理", () => {
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const hole = [undefined] as unknown as readonly OutputItem[];
     assert.throws(() => singleEntryChunk(hole, "entry.ts"), /entry chunk/u);
   });

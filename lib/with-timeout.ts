@@ -43,6 +43,7 @@ export async function raceTimeout<Value>(
       try {
         reject(onTimeout());
       } catch (error) {
+        // gates-allow: onTimeout 构造失败折成拒绝值，避免定时器回调里的未捕获异常
         reject(error instanceof Error ? error : new Error(String(error)));
       }
     },

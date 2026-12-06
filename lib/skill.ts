@@ -137,6 +137,7 @@ export function registerSkill(ctx: SkillRegistryContext, spec: SkillSpec): boole
       try {
         dispose();
       } catch {
+        // gates-allow: effect 挂不上时立即退掉注册；dispose 再抛也不能穿给 apply
         // 宿主已经不可用，dispose 也可能抛；不能把异常穿给 apply。
       }
       return false;

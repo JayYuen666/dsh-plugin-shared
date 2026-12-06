@@ -822,6 +822,7 @@ describe("buildHostEntries", () => {
     const cases: readonly (readonly string[] | undefined)[] = [
       undefined,
       [],
+      // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
       ["ok", 5 as unknown as string],
     ];
     try {

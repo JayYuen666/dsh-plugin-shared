@@ -57,6 +57,7 @@ let manifest;
 try {
   manifest = JSON.parse(await readFile(manifestPath, "utf8"));
 } catch (error) {
+  // gates-allow: CLI 输入错误以退出码 2 终止，不向用户抛栈
   if (error !== null && typeof error === "object" && "code" in error && error.code === "ENOENT") {
     console.error(`probe-install: 探针目录没有 package.json（先 npm init -y）：${error.message}`);
   } else {
@@ -194,6 +195,7 @@ for (const spec of specs) {
 try {
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 } catch (error) {
+  // gates-allow: npm 子进程失败以原退出码终止
   console.error(`probe-install: package.json 写入失败：${error.message}`);
   process.exit(2);
 }
@@ -235,6 +237,7 @@ let lock;
 try {
   lock = JSON.parse(await readFile(lockPath, "utf8"));
 } catch (error) {
+  // gates-allow: lockfile 读不出时 CLI 以退出码 1 终止
   console.error(`probe-install: npm ci 之后读不出 ${lockPath}：${error.message}`);
   process.exit(1);
 }

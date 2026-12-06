@@ -38,6 +38,7 @@ export async function mount(element: ReactElement): Promise<MountedView> {
     try {
       root.unmount();
     } catch {
+      // gates-allow: 卸载失败只保留原始渲染错误，随后重新抛出
       // 有意为空：见上，保留原始渲染错误。
     }
     container.remove();

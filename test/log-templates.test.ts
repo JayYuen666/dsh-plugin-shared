@@ -40,7 +40,11 @@ async function libSourcesUnder(dir: string): Promise<string[]> {
  * @returns 每份文件的文本
  */
 async function libSources(): Promise<string[]> {
-  const files = await libSourcesUnder(path.join(pkgDir, "lib"));
+  const gatesDir = path.join(pkgDir, "lib", "gates") + path.sep;
+  // lib/gates 是 node-only 门禁引擎：presets 里内嵌 shellcheck / tomllib 的适配脚本样本，
+  // 样本正文里的 console.log 不是插件运行期日志，不属于本清单的认领面。
+  const sources = await libSourcesUnder(path.join(pkgDir, "lib"));
+  const files = sources.filter((file) => !file.startsWith(gatesDir));
 
   // 空集不算通过：lib/ 下一份 .ts 都没读到，说明目录结构已经变了，下面两条判据会一起
   // 变成空转（logged 为空 → 「每条都还在」通过、「每条都被认领」也通过）。

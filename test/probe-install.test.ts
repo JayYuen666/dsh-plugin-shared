@@ -1,6 +1,7 @@
 // probe-install.mjs 的子进程级测试：PATH 注入假 npm（sh 脚本），验证说明符契约、manifest
-// 形状校验、两步调用的顺序与参数、第一步失败不跑 ci、npm 无法启动的诊断。Windows 的
-// spawnSync 不经 shell 解析不到 sh 脚本，整组按平台跳过（先例：build-shared 的符号链接用例）。
+// 形状校验、两步调用的顺序与参数、第一步失败不跑 ci、npm 无法启动的诊断。
+// 平台门控在配置层：Windows 的 spawnSync 不经 shell 解析不到 sh 脚本，所以 vitest.config.ts
+// 在 win32 上把本文件与 test/platform/posix/** 一起排除出收集面，源码里不再出现 skipIf。
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -122,7 +123,7 @@ async function makeFixture(
 const readManifest = (dir: string): FixtureManifest =>
   JSON.parse(readFileSync(path.join(dir, MANIFEST), "utf8")) as FixtureManifest;
 
-describe.skipIf(process.platform === "win32")("probe-install.mjs（假 npm 子进程）", () => {
+describe("probe-install.mjs（假 npm 子进程）", () => {
   it("两步调用顺序与参数：先 lockfile-only 再 ci，两步都带 --include=dev", async () => {
     const fx = await makeFixture();
     try {

@@ -337,9 +337,9 @@ describe("card-ui 样式表", () => {
 
   it("表格内的量条用主题色渐变填充", () => {
     for (const needle of [
-      ".dsu-meterFill{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0)),var(--dsw-alias-state-business-primary)",
-      ".dsu-meterFillOk{background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0)),var(--dsu-ok-text)",
-      ".dsu-meterFillWarn{background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0)),var(--dsu-warn-text)",
+      ".dsu-meterFill{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 55%,transparent),transparent),var(--dsw-alias-state-business-primary)",
+      ".dsu-meterFillOk{background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 55%,transparent),transparent),var(--dsu-ok-text)",
+      ".dsu-meterFillWarn{background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 55%,transparent),transparent),var(--dsu-warn-text)",
     ]) {
       assert.ok(CARD_UI_CSS.includes(needle), `缺少量条渐变：${needle}`);
     }
@@ -363,11 +363,16 @@ describe("splitHint", () => {
 });
 
 describe("布局组件", () => {
-  it("cardForm 渲染无外框容器", async () => {
-    const view = await mount(createElement(CardForm, null, createElement("span", null, "x")));
+  it("cardForm 渲染无外框容器，并把嵌套的 children 数组摊平", async () => {
+    const view = await mount(
+      createElement(CardForm, null, createElement("span", null, "x"), [
+        createElement("span", null, "y"),
+        [createElement("span", null, "z")],
+      ]),
+    );
     const root = view.container.querySelector(".dsu-form");
     assert.ok(root);
-    assert.equal(root.children.length, 1);
+    assert.equal(root.children.length, 3);
     await view.unmount();
   });
 

@@ -123,6 +123,7 @@ export function LogPanel(props: {
                 await write.call(clipboard, copySource.text);
                 setCopied(true);
               } catch {
+                // gates-allow: 剪贴板被拒绝时保持原标签，不谎报已复制
                 // 剪贴板被浏览器拒绝时保持原标签：不谎报「已复制」。
               }
             })();

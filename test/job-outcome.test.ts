@@ -66,6 +66,7 @@ describe("jobOutcomeOf", () => {
     // 类型层已经把 running 排除在 SettledProcess 之外；这里用断言绕过去，钉住运行期那道兜底——
     // JS 调用方与 `as SettledProcess` 都能把 running 塞进来，而 exitCode 在 running 时正是 null，
     // `?? 0` 会留下一条假的成功记录。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const running = {
       status: "running",
       exitCode: null,
@@ -74,6 +75,7 @@ describe("jobOutcomeOf", () => {
 
     expect(() => jobOutcomeOf(running)).toThrow(/只接受已结束的进程/u);
 
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     const unknownState = {
       status: "zombie",
       exitCode: 0,

@@ -170,6 +170,7 @@ export function deriveProjectKey(cwd: unknown, opts?: ProjectKeyOptions): string
       resolved = canonical;
     }
   } catch {
+    // gates-allow: realpath 失败保留 resolve 结果，文件系统状态不参与键计算
     /* 文件系统状态不参与键计算：保留 resolve 结果 */
   }
   // POSIX 的 `/` 去尾斜杠后变成空串；Windows 的盘符根、UNC 共享根与卷 GUID 根由

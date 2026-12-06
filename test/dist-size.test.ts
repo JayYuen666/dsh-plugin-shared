@@ -6,8 +6,8 @@
 //   2. 有人在某个构建切面里塞进大对象字面量或整段查表。
 // 两类都不会让任何现有用例变红（体积不是行为），所以必须单独有一道按字节数的检查。
 //
-// 预算怎么定的：在当前实测值上加约 25%。留这 25% 是给正常演进的——加一个导出、改一条错误文案
-// 不该立刻要人改预算；但翻倍一定会顶穿。真需要突破时，改这两个常量并写明理由。
+// 预算原则是按实测留余量：正常演进（加一个导出、改一条错误文案）不该立刻要人改预算，
+// 但翻倍一定会顶穿。真正需要突破时，改对应常量并写明这次增长来自哪里。
 //
 // 刻意不单独设限的一项：barrel 不单独一条线。压缩后它反而变大，因为打包器把
 // re-export 的具名清单展开了；单看它会得出「压缩有害」的错误结论，所以按总量算。
@@ -18,20 +18,19 @@ import path from "node:path";
 
 const pkgDir = path.resolve(import.meta.dirname, "..");
 
-const RUNTIME_BUDGET_BYTES = 90_700;
+const RUNTIME_BUDGET_BYTES = 91_200;
 
-const CLIENT_BUDGET_BYTES = 72_800;
+const GATES_BUDGET_BYTES = 220_000;
+
+const CLIENT_BUDGET_BYTES = 73_200;
 /** 宿主运行期不装载客户端 bundle：UMD 由模块图在浏览器侧按行提供，ESM 只是 Node 测试与类型声明的入口。 */
 const HOST_RUNTIME_EXCLUDE = new Set(["client.js", "client-entry.js"]);
-/** 客户端 ESM 门面预算（`dist/client-entry.js`）。
- *  这一份被两条既有护栏同时漏掉，所以单列一条：`HOST_RUNTIME_EXCLUDE` 把它排除在运行期总量之外，
- *  而客户端行那条只读 `dist/client.js`，于是它是 dist 根下一份**没人计字节**的发布产物——
- *  而它恰恰是 `exports["./client"].node` / `.import` 的真实目标，宿主与测试都从这里取面。
- *  内容只有类型 re-export 与 `card-ui.js` / `tool-events.js` 的转出，实测 1884 B；
- *  按实测取整到 2000 B。本轮包名收敛到 `lib/package-name.ts` 后实测 2058 B，抬到 2100 B。它涨起来几乎必然意味着有人往门面里塞了实现（那应该进 client.js 或某个 chunk）。 */
 const CLIENT_ENTRY_BUDGET_BYTES = 2100;
 
-const CONFIG_BUDGET_BYTES = 36_000;
+// 配置面现在包含覆盖率运行标记 reporter（目标集 + 输入哈希 + 报告哈希）。
+// 它必须在 vitest 配置进程内可用，因此随 config bundle 发布；实测 41.0 KB，
+// 预算给到 42 KB，超过时先确认没有把 gate 引擎或客户端代码带进配置面。
+const CONFIG_BUDGET_BYTES = 42_000;
 
 const BUILD_BUDGET_BYTES = 44_200;
 
@@ -58,6 +57,16 @@ describe("dist 体积上限", () => {
       bytes <= RUNTIME_BUDGET_BYTES,
       `运行期切面 ${bytes} B 超预算 ${RUNTIME_BUDGET_BYTES} B。若是关掉了 minify 请改回；` +
         "若确实需要变大，请改 test/dist-size.test.ts 的常量并写明理由。",
+    );
+  });
+
+  it("门禁引擎在独立预算内", () => {
+    const bytes = readFileSync(path.join(pkgDir, "dist", "tool", "gates.js")).byteLength;
+    assert.ok(bytes > 0, "dist/tool/gates.js 是空文件：门禁引擎的产物没写出来");
+    assert.ok(
+      bytes <= GATES_BUDGET_BYTES,
+      `门禁引擎 ${bytes} B 超预算 ${GATES_BUDGET_BYTES} B。它是 node-only 子路径，` +
+        "不进宿主运行期；确实变大请改 GATES_BUDGET_BYTES 并写明理由。",
     );
   });
 

@@ -65,6 +65,7 @@ export function remoteMounterOf(
   try {
     remote = ctx?.get?.("remote", strict);
   } catch {
+    // gates-allow: ctx.get 是服务读取而非 I/O，抛错按服务缺席处理
     remote = undefined;
   }
   return isRemoteMounter(remote) ? remote : undefined;

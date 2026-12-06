@@ -145,5 +145,6 @@ export function unrelated(): SessionEvent {
  *  降级规则，不是类型合法性。 */
 export function badEvent(value: Record<string, unknown>): SessionEvent {
   bump();
+  // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
   return value as unknown as SessionEvent;
 }

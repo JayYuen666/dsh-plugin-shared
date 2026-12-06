@@ -542,6 +542,7 @@ describe("失败诊断：产物没出来时要说得出为什么", () => {
           parseAst: PARSE_AST,
         });
       } catch (error: unknown) {
+        // gates-allow: 用例外层捕获被测函数抛出的错误，随后断言消息
         caught = error;
       }
       assert.ok(caught instanceof Error, "非零退出必须抛错");

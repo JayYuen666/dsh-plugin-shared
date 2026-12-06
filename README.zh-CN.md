@@ -11,8 +11,8 @@
   <a href="https://www.npmjs.com/package/@jayyuen66/dsh-plugin-shared"><img src="https://img.shields.io/npm/d18m/@jayyuen66/dsh-plugin-shared?style=flat-square" alt="npm downloads (total)" /></a>
   <a href="https://github.com/JayYuen666/dsh-plugin-shared/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-plugin-shared/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/node-%5E24.22.3%7C%7C%3E%3D26.13.1-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.3-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.4-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -38,6 +38,9 @@
   - [依赖要求](#依赖要求)
   - [shared 的版本下限](#shared-的版本下限)
   - [随包发什么](#随包发什么)
+  - [样式表](#样式表)
+  - [包内按需 chunk](#包内按需-chunk)
+  - [外置规则](#外置规则)
 - [ 确认它在正常工作](#-确认它在正常工作)
 - [ 它不提供什么](#-它不提供什么)
 - [ 模块清单](#-模块清单)
@@ -47,13 +50,13 @@
 - [ 版本与兼容](#-版本与兼容)
 - [ 常见问题](#-常见问题)
 - [ 开发](#-开发)
-- [ 反馈](#反馈)
+- [反馈](#反馈)
 - [ 许可](#-许可)
 
 ## <img src="https://api.iconify.design/lucide/shield.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 它做什么
 
 - **它是库加一条客户端行，不是独立组合包。** 宿主半由各插件 import；`package.json` 声明 `dsh.client` 并导出 `./client`，由各消费者在自己的 `cordis.patch.yml` 里以 `- id: dsh-plugin-shared` 启用。它没有 `dsh.bundle.patch`，所以单独安装本包不会新增 profile 层、设置卡或路由。固定 id 会让这条行在插件页显示成一个组件，**必须保持开启**：停用后所有设置卡失去组件供应，下一次页面加载会报 `missed the module table`。多个消费者插入同一个 id 时，宿主会把开关标成“无法唯一定位”并禁用。
-- **两条使用路径是刻意分开且互斥的。** 宿主/工具侧运行期代码只从 `./tool` 取；浏览器客户端半只从 `./client` 取。旧的 `./tool/<模块>` 与 `./lib/<模块>` 运行期别名已经删除，只有构建辅助保留 `./lib/build-*`、`./lib/decorator-lowering`、`./lib/canonicalize-region-paths` 与 `./config/*`。单一 `./tool` barrel 让消费方只写一行 import，内部由 `dist/tool.js` 转出 20 个工具模块；`browser` 条件把同一说明符指向 `dist/tool-browser.js`，双用源在客户端构建时只取浏览器可执行的那部分模块，不会顺着 barrel 把 `node:fs` / `node:crypto` 拖进浏览器 bundle。额外有一条 **构建期内部面** `./internal/tool/*`：它只供消费方构建器把 `/tool` 的具名导入按 `dist/tool-map.json` 拆到稳定模块，源码侧仍然只写 `/tool`，任何消费方文件都不得直接 import 这条内部面。消费方构建脚本调用 `./lib/build-tool-imports` 的 `toolImportTransform`，由它补上官方 `@rolldown/plugin-transform-imports` 不覆盖的 type-only 收窄、入口形状与再导出守卫，以及静态可判的动态 `import("…/tool")` 点名拒绝；官方插件与本仓的 `parseAst` 由消费方注入。
+- **两条使用路径是刻意分开且互斥的。** 宿主/工具侧运行期代码只从 `./tool` 取；浏览器客户端半只从 `./client` 取。旧的 `./tool/<模块>` 与 `./lib/<模块>` 运行期别名已经删除，只有构建辅助保留 `./lib/build-*`、`./lib/decorator-lowering`、`./lib/canonicalize-region-paths` 与 `./config/*`。单一 `./tool` barrel 让消费方只写一行 import，内部由 `dist/tool.js` 转出 20 个工具模块；`browser` 条件把同一说明符指向 `dist/tool-browser.js`，双用源在客户端构建时只取浏览器可执行的那部分模块，不会顺着 barrel 把 `node:fs` / `node:crypto` 拖进浏览器 bundle。唯一保留的逐模块运行期子路径是 `./tool/gates`：门禁引擎要 spawn `tsc` / `pnpm` / `vitest` 并读 `.gates/` 下的基线，它不稳重地留在 `./tool` barrel 之外——否则每个只 import `isRecord` 的宿主产物都会连上 `node:child_process`。它只供各仓 `scripts/gates.mjs` 使用，插件运行期源码不得 import。额外有一条 **构建期内部面** `./internal/tool/*`：它只供消费方构建器把 `/tool` 的具名导入按 `dist/tool-map.json` 拆到稳定模块，源码侧仍然只写 `/tool`，任何消费方文件都不得直接 import 这条内部面。消费方构建脚本调用 `./lib/build-tool-imports` 的 `toolImportTransform`，由它补上官方 `@rolldown/plugin-transform-imports` 不覆盖的 type-only 收窄、入口形状与再导出守卫，以及静态可判的动态 `import("…/tool")` 点名拒绝；官方插件与本仓的 `parseAst` 由消费方注入。
 - **它收录的是各插件逐字重复的部分：**
   - 工具事件记录表（`./tool`）：一次扫描把 `SessionEvent[]` 变成调用表与结果表，PTC 子调用一并合并；`editPathOf` 提取其中可见的编辑目标，`applyPatchTargetsOf` / `editPathsOf` 用官方 `dsh-fs-patch` 解析多文件补丁并展开全部写目标。
   - 客户端卡片基础组件（由 `./client` 导出）：跨 HMR 保证 apply 幂等的保护逻辑，以及把 `null`、`undefined` 与键缺失当成同一种值的表单差异比较。
@@ -65,7 +68,7 @@
 
 - **逐字相同是收录标准。** 同一份函数体在两处以上出现才收录。看起来相似、但失败语义、缓存方式或覆盖方式不同的，留在原地。
 - **领域判定留在外面。** 依赖某个插件自己的工具清单、策略或面向用户的措辞的谓词，不是样板，即使它出现了两次。
-- **发布出去的接口就是承诺。** 新增模块要把再导出加到正确的 barrel（根入口、`./tool` 或 `./client`；构建期辅助只走子路径），再补构建脚本入口与用例；没有逐模块的运行期子路径要加，`tsconfig.build.json` 的 `lib/**/*.ts` 是 glob，不需要逐模块改。漏了 barrel、exports 或构建入口会被「开发」一节的一致性检查判定失败。
+- **发布出去的接口就是承诺。** 新增模块要把再导出加到正确的 barrel（根入口、`./tool` 或 `./client`；构建期辅助只走子路径），再补构建脚本入口与用例；逐模块运行期子路径只有 `./tool/gates` 一条（新门禁模块住在那棵树里，由同一条子路径转出），`tsconfig.build.json` 的 `lib/**/*.ts` 是 glob，不需要逐模块改。漏了 barrel、exports 或构建入口会被「开发」一节的一致性检查判定失败。
 
 ## <img src="https://api.iconify.design/lucide/package.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 安装
 
@@ -85,8 +88,8 @@ import { isRecord, fieldOf } from "@jayyuen66/dsh-plugin-shared/tool";
 
 | 要求 | 值 |
 | --- | --- |
-| Node.js | `^24.22.3 || >=26.13.1`——逐字照抄宿主的 Node 地板：24.22.3 起的 24.x，或 26.13.1 及以后；Node 25 与宿主一样不在窗口内 |
-| dsh | `^0.2.3-alpha.3`，声明为 **optional** peer（import 本包不需要宿主存在） |
+| Node.js | `>=24.22.3`——本包统一的发布下限；宿主能否启动仍由宿主自己的 `engines.node` 决定 |
+| dsh | `^0.2.3-alpha.4`，声明为 **optional** peer（import 本包不需要宿主存在） |
 | 模块形态 | 仅 ESM。`require()` 只在支持 `require(esm)` 的 Node 上可用 |
 | Tree shaking | `"sideEffects": ["./dist/client.js"]`——只有客户端 UMD 标为有副作用，其余产物仍可 tree shaking |
 
@@ -100,8 +103,8 @@ import { isRecord, fieldOf } from "@jayyuen66/dsh-plugin-shared/tool";
 - **宿主包写进 `dependencies` 会让消费方的宿主无法工作。** profile 用 `nodeLinker: hoisted` 与 `autoInstallPeers: false` 安装，于是列在 `dependencies` 里的宿主包会被安装成真实目录，与宿主进程已加载的那份并存。这条契约当初钉住的具体失效落在宿主 `0.2.2` 线上：那时的 dsh-tools 用一枚普通 `Symbol`（不是 `Symbol.for`）作工具运行期调度键，符号身份按模块实例计算，profile 副本永远接不上宿主的调度槽，原生工具调用逐次失败，而构建、类型检查与覆盖率门在此之前全部照绿。宿主后来的重构已移除该调度键（`0.2.3` 源码里已无此符号），契约仍按 manifest 面保留：本包只经宿主自己那一份消费宿主代码。
 - **`@deepseek-ai/dsh-output-retention` 是唯一必需 peer。** 它是值导入（`truncateEnd`），运行期由宿主提供；在 `peerDependenciesMeta` 里明写成 `"optional": false`，不靠"没写就等于必需"，因为没写进那张表对 npm 7+ 就是硬要求。
 - **其余 peer 都是 optional。** 除裸 `@deepseek-ai/dsh`（只声明宿主版本线）外，它们大多只承载类型声明；三个按子路径收窄的值导入 peer 是例外：`react` 与 `react-dom` 被 `./client` 按值导入，`@deepseek-ai/dsh-typert-protocol` 被 `./tool` 按值导入。三者仍是 optional，只有取用对应子路径的消费方才需要它们在场。`devDependencies` 保存精确的开发线，其中包括经 `dsh-session` 进入类型面的 `@deepseek-ai/dsh-llm` 与 `@deepseek-ai/dsh-util-values`、PTC 两个载荷的官方真源 `@deepseek-ai/dsh-tool-registry-ptc`，以及 `ToolErrorIdentity` 的真源 `@deepseek-ai/dsh-tools`。profile 不装 peer，所以不会产生副本。
-- **版本要求把装载门与构建基线分开。** 每条 `@deepseek-ai/dsh-*` peer 与 `engines.dsh` 写同一条窗口——`^0.2.3-alpha.3`，单条宿主线。caret 的预发布比较只吃自己那条 patch 元组，所以 `^0.2.3-alpha.3` 收得进 `0.2.3-alpha.3` 与 `0.2` 线上更晚的正式版/预发布，收不进 `0.2.2` 及更早的版本；宿主自己那道比较带 `{includePrerelease:true}`，正是这一档让同元组预发布参与。代价是量出来写在这里的：npm 逐条 peer 独立解析，宿主家族每一枚包内部又把自己的那条线精确钉住（`0.2.3-alpha.3` 要求 cordis `~4.2.0-alpha.2`、schemastery `~3.20.0-alpha.2`），所以消费者把宿主钉在旧线时仍可能止步 `ERESOLVE`，同一条树落在受支持的线上则可解。pnpm——本工作区支持、也是宿主 `dsh plugin add` 在用的安装器——两种形状都解得出，只打一条 peer 告警。装载门两边都不受影响，因为宿主比较 `engines.dsh` 时带 `includePrerelease: true`。`devDependencies` 精确锁定本仓编译与测试用的那一线（`0.2.3-alpha.3`），且必须统一：一棵树里只有一份 `dsh-session`，nominal 类型才互相认得。`@deepseek-ai/cordis` 在 `devDependencies` 里精确锁定 `4.2.0-alpha.2`；peer 范围是同一条单线窗口 `^4.2.0-alpha.2`，旧 rc 线的 `||` 并集已不再保留。install-matrix 探针在运行期枚举发布出去的 `exports` 表，不再照抄一份清单。`test/publish-manifest.test.ts` 分别检查这几件事。
-- 已知上游类型图前提：发布出去的 `./tool` 声明经 `dsh-session` 触达 `@deepseek-ai/dsh-util-values` 与 `@deepseek-ai/dsh-llm`，并直接点名 `@deepseek-ai/dsh-tool-registry-ptc` 与 `@deepseek-ai/dsh-tools`。在 alpha.3 上，`dsh-llm` 的声明还为 `LocalizedText` 导入 `@deepseek-ai/dsh-package-manifest`，所以开 `skipLibCheck: false` 的消费方也必须能解析到它。按当前钉住的 `0.2.3-alpha.3` 线，用 `skipLibCheck: false` 导入 `./tool` 可通过。`./tool` 的两个消费方（dsh-danger-guard、dsh-quality-gate）为此在 `devDependencies` 里钉了 PTC 与 tools 两枚包，让自己的严格类型检查能解析到它们。
+- **版本要求把装载门与构建基线分开。** 每条 `@deepseek-ai/dsh-*` peer 与 `engines.dsh` 写同一条窗口——`^0.2.3-alpha.4`，单条宿主线。caret 的预发布比较只吃自己那条 patch 元组，所以 `^0.2.3-alpha.4` 收得进 `0.2.3-alpha.4` 与 `0.2` 线上更晚的正式版/预发布，收不进 `0.2.2` 及更早的版本；宿主自己那道比较带 `{includePrerelease:true}`，正是这一档让同元组预发布参与。代价是量出来写在这里的：npm 逐条 peer 独立解析，宿主家族每一枚包内部又把自己的那条线精确钉住（`0.2.3-alpha.4` 要求 cordis `~4.2.0-alpha.3`、schemastery `~3.20.0-alpha.3`），所以消费者把宿主钉在旧线时仍可能止步 `ERESOLVE`，同一条树落在受支持的线上则可解。pnpm——本工作区支持、也是宿主 `dsh plugin add` 在用的安装器——两种形状都解得出，只打一条 peer 告警。装载门两边都不受影响，因为宿主比较 `engines.dsh` 时带 `includePrerelease: true`。`devDependencies` 精确锁定本仓编译与测试用的那一线（`0.2.3-alpha.4`），且必须统一：一棵树里只有一份 `dsh-session`，nominal 类型才互相认得。`@deepseek-ai/cordis` 在 `devDependencies` 里精确锁定 `4.2.0-alpha.3`；peer 范围是同一条单线窗口 `^4.2.0-alpha.3`，旧 rc 线的 `||` 并集已不再保留。install-matrix 探针在运行期枚举发布出去的 `exports` 表，不再照抄一份清单。`test/publish-manifest.test.ts` 分别检查这几件事。
+- 已知上游类型图前提：发布出去的 `./tool` 声明经 `dsh-session` 触达 `@deepseek-ai/dsh-util-values` 与 `@deepseek-ai/dsh-llm`，并直接点名 `@deepseek-ai/dsh-tool-registry-ptc` 与 `@deepseek-ai/dsh-tools`。在 alpha.4 上，`dsh-llm` 的声明还为 `LocalizedText` 导入 `@deepseek-ai/dsh-package-manifest`，所以开 `skipLibCheck: false` 的消费方也必须能解析到它。按当前钉住的 `0.2.3-alpha.4` 线，用 `skipLibCheck: false` 导入 `./tool` 可通过。`./tool` 的两个消费方（dsh-danger-guard、dsh-quality-gate）为此在 `devDependencies` 里钉了 PTC 与 tools 两枚包，让自己的严格类型检查能解析到它们。
 
 ### shared 的版本下限
 
@@ -163,7 +166,7 @@ const artifacts = await buildClientArtifacts({
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 确认它在正常工作
 
 1. **子路径能解析。** 在消费包里运行 `node -e 'import("@jayyuen66/dsh-plugin-shared/tool").then((m) => console.log(typeof m.isRecord))'`，输出 `function`。`ERR_MODULE_NOT_FOUND` 表示依赖没装上；`does not provide an export named ...` 表示装到的那份比你 import 的子路径旧。
-2. **barrel 能解析。** 换成裸包名做同一件事，应能取到运行期模块。`canonicalize-region-paths`（构建期）、`instance-lock` / `skill` / `placeholder` / `session-projection` / `with-timeout`（根 barrel 没有通用消费方）、`remote-marker`（值导入 typert）、`typert-client`（类型面引用 typert）与 `card-ui`（客户端专用，已收进 `./client`）刻意不在 barrel 里；需要时只从 `./tool` 或 `./client` 取。唯一的逐模块**运行期**子路径是供消费方构建脚本使用的内部 `./internal/tool/*`；构建期辅助保留自己的 `./lib/build-*`、`./lib/decorator-lowering` 与 `./lib/canonicalize-region-paths` 子路径，消费方源码不得直接 import 其中任何一个。
+2. **barrel 能解析。** 换成裸包名做同一件事，应能取到运行期模块。`canonicalize-region-paths`（构建期）、`instance-lock` / `skill` / `placeholder` / `session-projection` / `with-timeout`（根 barrel 没有通用消费方）、`remote-marker`（值导入 typert）、`typert-client`（类型面引用 typert）与 `card-ui`（客户端专用，已收进 `./client`）刻意不在 barrel 里；需要时只从 `./tool` 或 `./client` 取。逐模块**运行期**子路径只有两条：供消费方构建脚本使用的内部 `./internal/tool/*`，与供各仓 `scripts/gates.mjs` 使用的 `./tool/gates`（`node -e 'import("@jayyuen66/dsh-plugin-shared/tool/gates").then((m) => console.log(typeof m.gatesCli))'` 应输出 `function`）；构建期辅助保留自己的 `./lib/build-*`、`./lib/decorator-lowering` 与 `./lib/canonicalize-region-paths` 子路径，消费方源码不得直接 import 其中任何一个。
 3. **消费方宿主能启动。** 启动声明该插件的 profile。若启动日志出现 `N entries did not activate` 与 `does not provide an export named ...`，说明 profile 的 `overrides` 固定得比包含该子路径的版本低——调高固定版本，不要改插件。
 4. **本地源码改动能反映到消费方。** 消费方载入的是 `dist/`，不是 `lib/`。改完先运行 `pnpm run build`；`test/build-host.test.ts` 会把磁盘上的运行期产物与内存构建逐字节比对，产物过期即报错。"代码改了却没生效"多半是产物过期，不是缓存问题。
 
@@ -184,6 +187,7 @@ const artifacts = await buildClientArtifacts({
 | 侧 | 说明符 | 用在哪 | 产物形态 |
 | --- | --- | --- | --- |
 | 宿主 / 工具 | `./tool` | `host.ts`、`lib/`、Node 侧测试与构建脚本 | 一条 barrel 转出 20 个 `dist/<模块>.js`；`browser` 条件选择浏览器可执行的模块子集 |
+| 门禁引擎 | `./tool/gates` | 各仓 `scripts/gates.mjs`、CI 的 `check:pre` / `check:post` / `check:gates` / `check:close` / `check:report` | 单独一条 `dist/tool/gates.js`；不进 `./tool` barrel，插件运行期源码不得 import |
 | 浏览器客户端 | `./client` | `src/` 里的客户端入口、读取器、设置卡 | 单条 `__ModuleLoader__` UMD 行；客户端 UI 不再从 `./tool` 取 |
 | 构建 / 检查辅助 | `./lib/build-*`、`./lib/decorator-lowering`、`./lib/canonicalize-region-paths`、`./config/*` | 构建脚本、lint / vitest / tsconfig | 非运行期 |
 | 构建期工具拆分 | `./internal/tool/*` | 消费方 `build-host.mjs` 经 `toolImportTransform` + 官方 transform | 由 `dist/tool-map.json` 驱动；不是公共 API，源码不得直接 import |
@@ -217,8 +221,15 @@ const artifacts = await buildClientArtifacts({
 | `./client` · `typert-client` | Typert Remote 客户端读取器的公共骨架：`RemoteHost` / `RemoteMounter` 类型、`isRemoteMounter` 守卫、`remoteMounterOf(ctx, strict = false)`（try 读 `remote`，任何失败都折成“没有远程通道”），以及 schema 无关的 `SafeParseSuccess` / `SafeParseFailure` / `SafeParseResult` / `SafeParser` 类型与 `parseOrThrow(schema, value, describe)`。此前七个仓的读取面各有一份逐字或 α-等价副本；骨架只收这些机械件，descriptors、codec、命名空间常量、unwrap 的宽严与错误文案等领域判断留在各仓。`parseOrThrow` 把错误格式化器作为参数注入，因此本包仍不新增 zod 依赖面。类型面引用 `@deepseek-ai/dsh-typert-protocol`（不进根 barrel 的同一取舍） |
 | `./tool` · `session-projection` | `ctx.sessionProjections` 新旧两代注册协议的判别件：`ProjectionHandle` / `isDisposer` / `isProjectionHandle` 与 `discriminateProjection`，判序固定（先判 handle 后判 disposer——把可调用性当成 handle 的排除条件时，「可调用 + 带 stateOf/dispose」的合成值会按旧协议处理）。零 import；两仓的挂载主体（失败语义 fail-open / fail-fast 相反）留在原地。不进根 barrel |
 | `./tool` · `with-timeout` | `raceTimeout<Value>(promise, timeoutMs, onTimeout)`：「限时等待、到点不再等但底层操作继续跑」的竞速骨架。计时器在成功与超时两端都清掉，不给事件循环留空转定时器；`onTimeout` 到点时构造拒绝值（文案与错误类型属调用方），底层操作不可中止、仍在后台跑完。零依赖、零 import。不进根 barrel |
+| `./tool/gates` | 门禁引擎。每个 `CheckSpec` 现在声明证据种类（`files` / `count`），项目级检查还要声明 `coverage` 选择器；文件级检查的自报扫描数必须等于引擎喂入数，项目级必须报出正的扫描数（tsc 用 `--diagnostics` 的 `Files: N` 作证），声明了检查器的门不得列入 `notApplicable`。用 `-e` 传多行脚本的检查器必须显式 `shell: false`；Windows 的 `lint` 门不启用 shellcheck（其 wasm 返回空扫描），`.github/scripts/npm-token.sh` 由 POSIX 平台覆盖并登记 unchecked 摘要锁。`lint` 不设基线；`readRepoFile` / `writeRepoFile` 拒绝绝对路径、NUL 与 `../`，子进程输出超过 5 MiB 即截断并按进程组收尾。`gatesCli(config)` 是各仓 `scripts/gates.mjs` 唯一要调的东西：它正式解析 `run`（可省略）与 `record` 两个子命令，以及 `--all` / `--pre` / `--post` / `--close` / `--report` / `--only <门标识>` / `--update` / `--init` / `--json` 与 `record --command … --ok --url … --nonce … --pid … --port …` 与 `record --live [--dsh <启动器路径>]`。未知旗标、多余位置参数、跨子命令选项、重复值、`--only` 与模式旗标冲突一律报用法错误；需要以 `--` 开头的值用 `--name=value` 书写。现场取证用临时 `DSH_HOME` 装本仓 + 探针、起真宿主、带 nonce 打**回环**探针，命中 200、`ok` 为真且响应回显的 nonce 与请求一致、子进程仍在才写证据，随后 SIGTERM → SIGKILL 回收；`assemblyFiles` 为空按配置缺失退 2，配置了但清单缺失、路径非法、读取失败或两次读取不一致都判 `no-evidence` 并逐条点名。`--url`、`--dsh` 与证据写入面都收紧：URL 只接受回环地址，Windows 自定义启动器拒绝 `.cmd` / `.bat` 且不走 shell，仓库路径在词法 containment 后还会做 realpath containment，符号链接指向仓外会被拒绝。按 `.gates/baseline.json` 判单向基线，退出码统一为 `0` 成功 / `1` 阻塞违规或业务失败 / `2` 无有效证据 / 部分证据或配置缺失 / `3` 用法错误。`runGates` / `gatesForMode` / `failedOf` 与 `ALL_GATES`（typecheck、lint、format、test-registration、dep-cycles、secrets、orphans、colors、backgrounds、docs、tests、silent-skip、silent-catch、lockfile、coverage、relative-escapes、runtime-ddl、io-catch、type-escapes、assembly-smoke）/ `CLOSE_GATES`（tests、lockfile）/ `REPORT_GATES`（orphans、colors、backgrounds、docs）供测试与自定义编排。两段式是「构建前先查、构建后再查」的机制：`PRE_GATES` 是 16 道只要源码的门（typecheck、lint、format、test-registration、dep-cycles、secrets、orphans、colors、backgrounds、docs、silent-skip、silent-catch、relative-escapes、runtime-ddl、io-catch、type-escapes），`POST_GATES` 是 2 道必须有产物的门（coverage 读 `coverage/coverage-summary.json` 与 `coverage/coverage-run.json`，assembly-smoke 读装配文件与 `.gates/assembly.json`——后者是运行时产物，由 `record --live` 现取现写、不进仓库，提交进来说明的是别人的机器）；两段并集等于 `ALL_GATES`，每道门在 `check` 里仍只跑一次。装配哈希覆盖完整配置清单：路径只接受仓内 POSIX 相对写法，去重后按码位排序，再对 `{"version":1,"files":[[路径,内容 sha256], …]}` 取 sha256；声明顺序不表达语义。证据读完后会再取一次同样的快照，不一致判 `no-evidence` 而不是通过。证据是本地留痕而非防伪证明——`record` 的 `startedAt` / `endedAt` 是记录动作的开始与结束，不是宿主启动时刻；`pid` 只证明该 PID 当前存在，不能证明它属于本次宿主（PID 可能被复用），需要更强绑定时用 `record --live`。`record` 只打回环 URL 探针、要求响应回显本次 nonce 并查 PID 存活，`record --live` 真起宿主并强制 nonce 回显，但两份 JSON 都可能被仓库贡献者改写；要防伪造需要可信运行器或签名，不在本引擎的信任边界内。`GateResult` 带 `status`（`pass` / `fail` / `report` / `no-evidence` / `partial` / `not-applicable`）与 `facts`；`status=report` 的报告门不进退出码，`no-evidence` / `partial` 属于未完成证据，在所有模式（包括 `--report`）退 2 并计入 `failed` / `failedGates`；`failedOf` 与汇总口径一致，退出码仍把阻塞失败、没证据、部分证据分三组计数。 依赖环门只认值边：`@tps/soft` 保留边、仅二元 SCC 可豁免且理由至少 4 个字符，三元以上记录 `softIgnored`；未解析的相对引用按来源分流为 `excluded` / `unresolved`，零候选必须由入口显式列入 `notApplicable`，环 message 使用真实闭合路径。 `gates-allow` 按行生效：`[colors]` / `[colors:12]` 把豁免收窄到单门或单列，不写选择器仍是历史的整行写法，写坏的选择器按无效处理而不是放宽。`coverage` 门要求 `coverage/coverage-summary.json` **与**本次测试写出的运行标记 `coverage/coverage-run.json`：标记带目标集与输入/报告 SHA-256，缺标记、旧报告、被改写或仓外的报告一律 no-evidence。报告文件集必须恰好等于目标集（仓内全部非测试 TS，减去 gate 引擎/构建脚本/配置/生成物/声明/测试），缺文件、多文件、重复、仓外或已删除路径都判 no-evidence；行 / 语句 / 函数 / 分支四项逐文件使用安全非负整数且 `covered <= total`，顶层 total 必须等于逐文件求和。全仓四项总量为 0 是缺陷而不是满分，单文件 0/0（纯类型模块）合法；istanbul 的 `pct` 字段一律不读（它向下取整到两位，且空分母直接给 100）。引擎不依赖 rolldown / typescript：`parseAst` 由 `GatesUserConfig` 注入，`tsc` / `pnpm` / `vitest` 以子进程起 |
 | `./lib/decorator-lowering` | 标准装饰器的构建/测试辅助：`needsDecoratorLowering`、`lowerStandardDecorators`、`rolldownDecorators`、`viteDecorators`、`tscFailureHeadOf`（信号终止与非零退出的失败头部短语）。它用调用方注入的 `tsc` 入口单文件编译（`--noResolve`，模块说明符逐字保留），交回代码与源映射；Vite 侧还会把注入样板从覆盖率映射里摘掉。仅构建期使用，绝不进运行期 barrel |
 | `./lib/canonicalize-region-paths` | 构建期字符串处理：把 rolldown 写下的 `// <路径>`（生产构建）与 `//#region <路径>`（HMR 载荷）按显式基准解析，再按完整路径段判归属。内部构建**不再调用它**——rolldown 的 `cwd` 已固定成包根；子路径保留给无法控制 `cwd` 的外部构建脚本，只应对原始产物处理一次 |
+
+`docs` 是**报告门**：相对链接缺失或锚点不符只以 `link-missing:` / `anchor:` 记一条报告，正常模式与 `--report` 模式都不改变退出码；只有文档读不到或解析失败才升级为 `no-evidence`。它用 `markdown-it` 的 token 流取代按行正则，锚点用 `github-slugger` 生成，因此围栏/缩进代码块、行内代码、HTML 注释、引用式定义、Setext/缩进/引用块标题、重复标题、BOM、原始 HTML 标题与 `id`/`name` 锚点都按 GitHub 的实际渲染处理（两侧都接受 `user-content-` 别名；显式 id 按 GitHub sanitizer 的规则转小写）。根相对 `/...` 按仓库根解析，`//host` 当外部链接，越出仓根的 `..` 记 `escape:`，目录目标、query 与尾斜杠在文件/锚点判定前分类。`docsInclude` 只接受精确 `.md` 文件或目录前缀：尾斜杠会归一，glob / `.` / `..` / 绝对路径在启动期拒绝，精确文件名区分大小写。
+
+`colors` / `backgrounds` 两道门按列号解析颜色字面量所属的声明语境，而不是按整行字样猜：`lib/gates/color-context.ts` 找回该列所在的 CSS 属性、JS 对象成员、字符串内嵌 CSS 声明或 Tailwind `bg-[...]` class；拿不到语境的字面量不报。CSS 自定义属性定义只记账、不产 issue；`var(--token, fallback)` 按 `token-fallback` 报。`colorFixtures` 是颜色门专用的追加夹具——十仓统一至少传 `["test"]`，测试夹具因此不进颜色报告，但仍照常参与 orphan / secrets / type-escapes 等门；`dsh-dir-prep-organize` 另把生成器产物 `src/default-templates.generated.ts` 列入，因为它的正文是提示词示例（`#999` / `#fff`、issue 引用），不是产品样式；`runtimeDdlFixtures` 同理只从 `runtime-ddl` 扫描面剔除该文件（提示词里可能出现 `DROP TABLE` 示例），它仍参与 orphan / secrets / 类型逃逸等门。字符扫描只保留明确的样式宿主（CSS 属性、`style` / `className`、`css` / `styled` / `cn` / `clsx` / `cva` 等调用、`_CSS` 常量与 CSS 字符串数组），日志、aria、比较和普通字符串整段抹空；JSX 的 `className={cond ? "…" : "…"}`、`{cond && "…"}`、`{cond ?? "…"}` 仍按外层属性判宿主，跨行 `css(\n "…")` 的直接参数、赋值号换行后的直接值与 `className={` 也按宿主处理。CSS 数组只认数组的直接元素，对象成员 / 调用参数里的字符串不会借外层数组名混进来；class 数组同样按元素判 class 宿主。Tailwind 颜色类还覆盖 `[color:#fff]` / `[background:#fff]` 这类任意属性形式；JSX / JS 的 camelCase 样式键按 kebab 别名查表（`borderColor` / `backgroundImage`）。`css` / `styled` 只有作为标签模板或调用宿主时才收内容，作为普通参数出现的同名标识符不会把后面的普通字符串误收成 CSS；`String.raw` 只在明确样式宿主的赋值右值里继承宿主，`styled.div.attrs(...)` 仍按 styled 组件处理；样式模板与内联 style 里的 CSS 块注释、行首 `//` 注释不计入颜色；模板插值会继承外层 CSS 宿主，`css` 模板里的 `${...}` 颜色不再整段跳过，没有样式宿主的插值仍不报。单/双引号字符串遇到未转义换行即结束，JSX 文本里的撇号不会把下一行注释吞进字符串；三元表达式里的对象成员冒号按花括号层级判定，不会把 `style={cond ? { background: "…" } : …}` 误当成三元冒号。跨行模板、多层背景、ASI、嵌套 `var()` 兜底与 URL token 都按列号处理。泛型实参后的 `styled.div<Props>` / `css<Props>` 标签模板与 `render(<Component<Props> style={{ … }}>)` 泛型 JSX 按宿主判；`foo<Props>({ color: "…" })` 仍按普通调用参数挡住。JSX 自定义属性里的对象只有 `style` / `className` / `class` / `css` 是样式宿主，`styles` / `foo` 不当作 style；`<style>{css 标签模板}</style>` 保留标签模板宿主；`color: ["#fff", "#000"]` 的每个直接数组元素继承 `color`，数组里的调用参数不借宿主；带点引号键 `"meta.background"` 不降级成 `background`。问题 ID 带门名与列号（`colors:file:line:column:value` / `backgrounds:file:line:column:value`），同一处底色不会在两门之间撞 ID。`collectColors` 按 `GateContext` 缓存（键含文件清单与夹具，清单变化会重扫）；读不到的文件会逐条点名 `colors:read` / `backgrounds:read`，读到了但扫描阶段失败的点名 `colors:scan` / `backgrounds:scan`；有成功也有失败标 `partial`，零成功才标 `no-evidence`，`facts` 始终带 `eligible` / `scanned`。静态 `oklch()` / `color()` 形式纳入扫描（颜色函数名按 CSS ASCII 大小写不敏感；左边界排除 `.color(...)` 成员调用，`Color(value: string)` 这类 TypeScript 构造参数形状不会被当成颜色）；参数里含 `var(` 或 `$` 的仍按动态色跳过。声明值跨行时属性会跟着续行：续行上的颜色沿用上一行的 `background:`，直到顶层的 `;` 或 `}`；字符串与成对括号/方括号内的字符不参与终结判断。
+
+本轮补充的边界：嵌套模板（`css` 模板 `${...}` 里的内层模板）继承外层 CSS 宿主；`@apply ${...}` 的字符串按 Tailwind class 判；CSS / class 数组里的已知调用（`[cn("bg-[#fff]")]`）按调用宿主判；`setAttribute` 的颜色属性、`Object.assign(el.style, …)`、`React.cloneElement(..., { style: … })`、Canvas 2D 的 `ctx.fillStyle` / `strokeStyle` / `shadowColor` 与 `gradient.addColorStop(...)` 按明确 API 补漏；`foo.color` / `foo.backgroundColor` 这类普通成员赋值与 `el.dataset.color`、`element(#id)`、`paint(name)` 不再误报（`.style` / `.styles` / `.css` 接收者仍放行）。SCSS `$var: #fff` 记作主题定义。CSS 命名颜色完整纳入（`transparent` / `currentColor` / CSS-wide 关键字除外）；`.ts` / `.tsx` 里的裸标识符可能是变量，只有字符串 / 模板内容、`.css` / `.scss` 的裸值或 `bg-[red]` / `[color:red]` 这类任意值 class 才算，`theme.color(red)`、`bg-red-500` 与变量引用不报；`linear-gradient` / `color-mix` / `light-dark` / `contrast-color` 等颜色函数里的命名色按颜色值处理。 本轮词法再按 CSS 语义收紧：hex 后缀边界（`#abcxyz` 不再截成 `#abc`）、完整/跨行颜色函数、函数名左边界（`myrgb` / `obj.hsl` 不再误报）、`rgb()` / `rgb(foo)` 等无效语法、相对颜色 `from`、静态 `calc()`、CSS 转义与 SCSS `$red` 变量；`image(red)` 的纯色形式保留，`image-set(red 1x)` / `cross-fade(red, blue)` 的命名色不再误报。
 
 `instance-lock`、`skill`、`placeholder`、`session-projection` 与 `with-timeout` 是根 barrel 没有通用消费方的运行期模块；`card-ui`（值导入 `react`，现仅经 `./client` 导出）、`remote-marker`（值导入 `@deepseek-ai/dsh-typert-protocol`）与 `typert-client`（类型面引用同一枚包）同样不进根 barrel，免得每个 host 侧 importer 都去解析一枚它用不到的包。它们仍可从单一 `./tool` 或 `./client` 面取到。旧的客户端兼容行（`./lib/card-apply`、`./lib/card-diff`、`./lib/card-form`、`./lib/card-ui`、`./lib/typert-client`）已删除，浏览器代码从 `./client` 取。
 
@@ -231,8 +242,9 @@ const artifacts = await buildClientArtifacts({
 | 子路径 | 提供什么 | 你需要装什么 |
 | --- | --- | --- |
 | `./config/oxlint` | `definePluginConfig`、`makeTestFileOverrides`、`OFF_JUSTIFICATIONS` 与共享规则基线 | `oxlint`、`eslint-plugin-sonarjs`、`eslint-plugin-regexp`、`eslint-plugin-zod`（需 zod 4）、`@e18e/eslint-plugin` |
-| `./config/vitest.base` | `definePackageConfig`：四项 100% 覆盖率阈值、20 秒测试超时、共享覆盖率排除表、用例匹配范围、`@jayyuen66/dsh-plugin-shared/client` → 包内 `dist/client-entry.js` 的别名（UMD 行在装载时就读 `window`，Node 测试执行不了它；别名指向发布产物，因为 `files` 只带 dist）、`react` / `react-dom` 交给 `resolve.dedupe`（不再从 cwd 推断文件系统别名，`react/jsx-runtime`、`react-dom/client` 等子路径仍按原包 exports 解析），把 shared 内联进 Vite 流水线的规则——消费仓的 `vi.mock("react")` 因此能作用到组件，而不是被 Node 加载器绕过；覆盖项里的 `undefined` 一律按“继承”处理（不会被当成“没有阈值”），`test.server.deps.inline` 只许追加，`test.coverage` 在装载时拒绝，`coverageInclude` 的每个模式都要在解析后的测试根下命中文件（源码移位后零命中会让运行直接失败，而不是在无测量对象时照样全绿） | `vitest` 与 `@vitest/coverage-v8`（基线把 `coverage.provider` 固定为 `"v8"`） |
+| `./config/vitest.base` | `definePackageConfig`：20 秒测试超时、共享覆盖率排除表与 reporter 组合（`text` / `json-summary` / `json` / `lcov` / 运行标记 reporter，其中 `json-summary` 与标记是 `coverage` 门判据）、用例匹配范围、`@jayyuen66/dsh-plugin-shared/client` → 包内 `dist/client-entry.js` 的别名（UMD 行在装载时就读 `window`，Node 测试执行不了它；别名指向发布产物，因为 `files` 只带 dist）、`react` / `react-dom` 交给 `resolve.dedupe`（不再从 cwd 推断文件系统别名，`react/jsx-runtime`、`react-dom/client` 等子路径仍按原包 exports 解析），把 shared 内联进 Vite 流水线的规则——消费仓的 `vi.mock("react")` 因此能作用到组件，而不是被 Node 加载器绕过；覆盖项里的 `undefined` 一律按“继承”处理（不会被当成“没有统计范围”）；`thresholds` 不在覆盖项形状里，传进来会在装载时抛错——vitest 只负责产出读数，判红只有 `coverage` 门一处，`test.server.deps.inline` 只许追加，`test.coverage` 在装载时拒绝，`coverageInclude` 的每个模式都要在解析后的测试根下命中文件（源码移位后零命中会让运行直接失败，而不是在无测量对象时照样全绿） | `vitest` 与 `@vitest/coverage-v8`（基线把 `coverage.provider` 固定为 `"v8"`） |
 | `./config/tsconfig.base.json`、`./config/tsconfig.client.base.json` | 给 `extends` 用的纯 JSON | 什么都不用 |
+| `./config/markdownlint.json` | `presetMarkdownlint()` 交给各仓 `lint` 门的那份 Markdown 配置：行长度、内联 HTML、裸链接、闭合式 ATX 标题的空格、首行标题与表格风格全部关掉，因为双语文档与 CHANGELOG 是交付物、按人工折行维护；重复标题只在同一节内算缺陷。每一条关掉的规则都显式列名，消费方想开回去就在自己的配置里覆盖 | `markdownlint-cli2` |
 
 这些工具链包**不**写进 `peerDependencies`：npm 7+ 连 optional peer 都会去满足，而 `oxlint` 自己的 `peerOptional vite-plus` 把 `vitest` 锁定在一个与 `>=5.0.2` 无交集的版本上，结果是本包的普通 `npm install` 直接 `ERESOLVE` 失败。这条约束因此写在文档里，而不是 manifest 里。
 
@@ -250,7 +262,7 @@ const artifacts = await buildClientArtifacts({
 - **`shrinkJsonlTail` 不归一预算。** `NaN` 与 `+Infinity` 会整段关掉收缩；`0`、负数与 `-Infinity` 仍会收缩到最多两行。触发策略（包括"0 表示永不裁剪"）与错误处理都归调用方。
 - **`jobOutcomeOf` 抄的是宿主 bash 工具的文案。** 测试检查的是 `exit code: N` / `signal: NAME` 这些字面量，不是与上游函数逐字相等——那个函数无法从已发布包里 import。上游哪天改措辞，本包不会报错，显示文本仍是本包自己的。
 - **`editPathOf` 只认一种只读写法。** 只有 `str_replace_editor` 且 `command: "view"` 才是 `read-view`；其余带 `file_path` 的工具一律按 `write` 处理，不再做其他判断。
-- **PTC 载荷来自官方包。** `lib/tool-events.ts` 从 `@deepseek-ai/dsh-tool-registry-ptc/types` re-export 两个载荷类型，`SessionEventMap` 增补也由官方包自带；本包不再声明自己的副本，也不再自己增补映射。`engines.dsh` 与每条 dsh peer 现在都收在单条 `^0.2.3-alpha.3` 上，窗口里只有这一代宿主，旧 rc 线「增补换过宿主包」的理由不再适用。`test/tool-events-ptc-keys.ts` 是编译期的探针：任一事件键从联合里消失或 re-export 断掉，`pnpm typecheck` 先于任何消费方红出来——运行期断言做不到，因为类型已被擦除。裸说明符会存活进发布出去的 `dist/types/tool-events.d.ts`，所以 shared 把该包声明为 **optional peer**：不碰 PTC 载荷的 `./tool` 消费方不会被安装器要求装它；真正引用 PTC 载荷类型或自建 PTC 事件的消费方（当前是 dsh-danger-guard、dsh-quality-gate），才需要在各自 `devDependencies` 里钉同一枚包。`skipLibCheck` 会把未解析的 import 静默吞掉，所以「tsc 绿」不等于解析到位。
+- **PTC 载荷来自官方包。** `lib/tool-events.ts` 从 `@deepseek-ai/dsh-tool-registry-ptc/types` re-export 两个载荷类型，`SessionEventMap` 增补也由官方包自带；本包不再声明自己的副本，也不再自己增补映射。`engines.dsh` 与每条 dsh peer 现在都收在单条 `^0.2.3-alpha.4` 上，窗口里只有这一代宿主，旧 rc 线「增补换过宿主包」的理由不再适用。`test/tool-events-ptc-keys.ts` 是编译期的探针：任一事件键从联合里消失或 re-export 断掉，`pnpm typecheck` 先于任何消费方红出来——运行期断言做不到，因为类型已被擦除。裸说明符会存活进发布出去的 `dist/types/tool-events.d.ts`，所以 shared 把该包声明为 **optional peer**：不碰 PTC 载荷的 `./tool` 消费方不会被安装器要求装它；真正引用 PTC 载荷类型或自建 PTC 事件的消费方（当前是 dsh-danger-guard、dsh-quality-gate），才需要在各自 `devDependencies` 里钉同一枚包。`skipLibCheck` 会把未解析的 import 静默吞掉，所以「tsc 绿」不等于解析到位。
 
 ## <img src="https://api.iconify.design/lucide/lock.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 数据与隐私
 
@@ -294,7 +306,8 @@ const artifacts = await buildClientArtifacts({
 
 ```sh
 pnpm install
-pnpm run check   # typecheck → lint → build → test → 格式检查
+pnpm run check   # check:pre（门禁，只要源码）→ build → test → check:post（覆盖率、装配）
+pnpm run check:ci  # 同一条链去掉末尾 check:post —— CI 跑的就是这条；装配证据要真起宿主（721M），由本地 record --live 现取现写
 pnpm test        # vitest，带覆盖率
 pnpm run build   # 运行期产物、配置产物、声明文件、客户端行
 ```
@@ -303,10 +316,10 @@ pnpm run build   # 运行期产物、配置产物、声明文件、客户端行
   - **模块行为**：每个运行期模块一份 `test/<模块>.test.ts`。
   - **接口一致性（surface parity）**：`test/index.test.ts`（barrel ↔ `lib/` 的值导出）、`test/publish-manifest.test.ts`（`exports` ↔ `lib/` 双向）与 `test/build-host.test.ts`（`build-host.mjs` 的 `facets` ↔ `lib/`）。三条检查各抓一种另外两条发现不了的漏项。`test/tool-events-ptc-keys.ts` 是声明侧的对应物：它断言两个 PTC 事件键仍在 `SessionEventMap` 联合里、re-export 仍解析到官方类型，且刻意没有运行期用例——类型断言在 vitest 看到它之前就已被擦除；判它的是 `pnpm typecheck`。
   - **产物检查**：`test/build-host.test.ts` 把磁盘上的运行期产物与内存构建逐字节比对，并固定官方值导入必须保持裸说明符、拒绝为 `dsh-jobs` / `dsh-shell` 留下运行期说明符；`test/dist-size.test.ts` 把运行期、客户端、配置与构建编排产物各自限制在字节预算内。
-  - **配置检查**：`test/config-oxlint.test.ts` 把 vitest 规则快照与 `oxlint --rules` 的实际输出对照，并要求每条 `off` 都有依据；`test/vitest-base.test.ts` 固定合并行为，保证四项阈值与统计范围不会被局部改配抹掉，并固定客户端别名指向发布产物（不能是源码路径）、react 族只走 `dedupe` 不再有文件系统别名，并覆盖 `undefined` 继承、inline 只增不减、`test.coverage` 拒绝与 `coverageInclude` 零命中普查。
+  - **配置检查**：`test/config-oxlint.test.ts` 把 vitest 规则快照与 `oxlint --rules` 的实际输出对照，并要求每条 `off` 都有依据；`test/vitest-base.test.ts` 固定合并行为，保证统计范围不会被局部改配抹掉，并固定客户端别名指向发布产物（不能是源码路径）、react 族只走 `dedupe` 不再有文件系统别名，并覆盖 `undefined` 继承、inline 只增不减、`test.coverage` 拒绝与 `coverageInclude` 零命中普查。
   - **日志记录**：`test/setup-logs.ts` 接管 `console.*`；每条 `[shared/*]` 日志都要匹配 `test/log-templates.ts` 里的模板片段，否则测试立即失败。`test/log-templates.test.ts` 双向校验，增删日志却不改记录清单都会失败。
   - **发布形态**：`test/publish-manifest.test.ts` 要求入口目标都在 `files` 覆盖内、入口指向产物而不是源码、`publishConfig` 不带入口字段、每条 peer 都在 `peerDependenciesMeta` 里明确标注、`dsh-*` 开发钉版精确且统一、dsh peer 范围与 `engines.dsh` 相同，并要求源码、文档与产物里没有日期、绝对路径、家目录指涉或只在协作当时成立的措辞。
-- 覆盖率四项阈值都是 **100%**（lines / statements / functions / branches），所以新增分支必须有能走到它的用例。`test/vitest-base.test.ts` 拒绝空 `coverageInclude`，因为那会让四项阈值在空统计范围上全部通过。
+- 包内非测试 TypeScript 源码（`COVERAGE_SCOPE_EXCLUDES` 排除 gate 引擎、构建脚本、配置、生成物、声明与测试）的覆盖率四项都是 **100%**（lines / statements / functions / branches），所以新增分支必须有能走到它的用例；新增浏览器入口必须同时补 DOM 测试。`test/vitest-base.test.ts` 拒绝空 `coverageInclude`，因为工厂仍需要至少一条本仓声明的强调模式，而有效 include 总会追加 `**/*.{ts,tsx,mts,cts}`。
 - CI 在 Linux、Windows 与 macOS 上以 Node 24.22.3 运行同一组检查，并有一周一次的定时运行来发现上游变化。安装矩阵会分别用 npm 与 pnpm 打包，在干净目录里不带 peer 解析选项安装，逐子路径 import，并在两种 `skipLibCheck` 设置下对一小段消费方导入代码做类型检查。
 
 ## 反馈

@@ -174,6 +174,7 @@ const ALWAYS_SHIPPED = ["package.json", "README.md", "LICENSE"];
  * @returns manifest 本体与 `files` 展开后的集合（含发布器无条件附带的三件）
  */
 async function readSurface(): Promise<{ manifest: Manifest; shipped: Set<string> }> {
+  // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
   const manifest = JSON.parse(
     await readFile(path.join(pkgDir, "package.json"), "utf8"),
   ) as unknown as Manifest;
@@ -384,7 +385,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "PTC 包的 peer 窗口应与宿主族同一条",
-    ).toBe("^0.2.3-alpha.3");
+    ).toBe("^0.2.3-alpha.4");
     expect(
       manifest.peerDependenciesMeta?.["@deepseek-ai/dsh-tool-registry-ptc"]?.optional,
       "PTC 包不是所有 ./tool 消费方都需要的，peer 必须 optional",
@@ -392,7 +393,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.devDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "dev 线必须精确锁定 shared 自己编译用的那一版",
-    ).toBe("0.2.3-alpha.3");
+    ).toBe("0.2.3-alpha.4");
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-executor-ptc"],
       "旧 PTC 包名不得残留：alpha.3 起 registry 不再发布它",
@@ -490,7 +491,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const { manifest } = await readSurface();
 
     expect(manifest.peerDependencies?.["@deepseek-ai/cordis"], "cordis 的 peer 范围丢了窗口").toBe(
-      "^4.2.0-alpha.2",
+      "^4.2.0-alpha.3",
     );
     // dev 线要的是**精确**：范围操作符会让构建与测试对着一个会漂移的副本跑，而 peer 那一条
     // 承载的是对外声明的窗口，两者不是一个东西。宿主线发正式版后这一位不再带预发布尾巴。
@@ -502,7 +503,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
 });
 
 describe("模块与 exports 的一致性（新增/改名模块时的静默失败点）", () => {
-  it("运行期只保留 ./tool 与 ./client 两条入口，构建期子路径逐条保留", async () => {
+  it("运行期只保留 ./tool、./tool/gates 与 ./client 三条入口，构建期子路径逐条保留", async () => {
     // 0.2.x 的 `./tool/<module>` 与 `./lib/<module>` 运行期别名已经删除：消费方统一
     // `/tool` / `/client`。这里逐条钉住「删干净」与「构建期面还在」两件事，避免下一次
     // 把某个模块又悄悄加回 manifest、或把 build-* 一起删掉。
@@ -513,7 +514,12 @@ describe("模块与 exports 的一致性（新增/改名模块时的静默失败
     expect(exports).toHaveProperty("./client");
     expect(exports).toHaveProperty("./internal/tool/*");
     expect(exports["./internal/tool/*"]).toMatchObject({ default: "./dist/*.js" });
-    expect(Object.keys(exports).filter((key) => key.startsWith("./tool/"))).toStrictEqual([]);
+    // `./tool/gates` 是唯一的 ./tool/* 子路径，且刻意不并进 ./tool barrel：
+    // 引擎引 node:fs / node:child_process，并进去会让每个运行期消费方都拉起它们。
+    expect(Object.keys(exports).filter((key) => key.startsWith("./tool/"))).toStrictEqual([
+      "./tool/gates",
+    ]);
+    expect(exports["./tool/gates"]).toMatchObject({ default: "./dist/tool/gates.js" });
 
     const BUILD_LIB_MODULES = [
       "canonicalize-region-paths",

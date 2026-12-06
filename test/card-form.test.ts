@@ -75,7 +75,9 @@ describe("effectiveField", () => {
 
   it("快照不是对象时按缺席处理，不抛 TypeError", () => {
     // `Reflect.get(null, key)` 直接抛；「快照还没到」是正常形态，不能把卡片的渲染打断。
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     expect(effectiveField({}, null as unknown as object, "model")).toBeUndefined();
+    // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
     expect(effectiveField({}, 0 as unknown as object, "model")).toBeUndefined();
   });
 });
