@@ -2,6 +2,40 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.5
+
+### rc.2 host adaptation
+
+本版把宿主线从 `0.2.3-alpha.4` 抬到 `0.3.0-rc.2`。宿主线适配本身不改运行期导出面；安装探针与伞根真源的重新同步是本版另一项独立变更。
+
+#### Host baseline
+
+- **宿主契约钉版整体前移。** `engines.dsh`、每条 `@deepseek-ai/dsh-*` peer 与精确开发钉版都改到 `0.3.0-rc.2`；cordis 跟着宿主家族到 `4.2.0`（peer 窗口 `^4.2.0`），运行期依赖 `@deepseek-ai/dsh-fs-patch` 同为 `0.3.0-rc.2`。Node 地板保持 `>=24.22.3`。
+- **逐项对照 rc.2 源码核对后，本包不需要运行期改动。** 四个 tool 事件（`tool/call`、`tool/result`、`tool/ptc-dispatch-start`、`tool/ptc-dispatch`）的字段与 `meta` / `error` 位置未变；`ToolErrorInfo` 仍在 `dsh-tools` 根导出；`parsePatch` 的操作形状（`kind` / `path` / `moveTo`）未变；`ctx.sessionProjections.register()` 仍是「thenable + 可调 disposer，await 得 handle」的双协议；`ctx.skills.register(SkillRegistration): () => void`、`ctx.workingDirectory.get(session)`、`ctx.remote.$mount(TypertRemoteContribution)`、`Remote` 装饰器读取的四位上下文、`truncateWithoutSplittingSurrogatePair`、`BuiltInLocaleId` 与 `locale` 设置命名空间、`JobOutcome` 与 `ShellProcess` 的三态结局也都在原形状上。
+- **0.3.0 线的契约变化不触及本包。** 工具执行环境改名为 exec-host（`ToolDefinition.environment` → `host` 等）、`SessionOrigin` 增加 `'rewind'`、客户端会话面板活动类型改名、`SessionObservation.events` 标为 deprecated，都是消费仓使用、本包未引用的面；本包对 `dsh-tools` 的唯一导入是 `ToolErrorInfo`。
+- 消费方经根 catalog 的 `^0.3.5` 取本版。
+
+### Changed
+
+- **第三方依赖与伞根工具链抬到 registry 最新。** 运行期依赖 `markdown-it` `15.0.3` → `15.1.0`；catalog 里的 `@types/node` `26.6.11` → `26.6.12`、`@types/react` `19.3.3` → `19.3.4`、`eslint-plugin-zod` `5.4.0` → `5.5.0`、`oxfmt` `0.81.0` → `0.83.0`、`oxlint` `1.96.0` → `1.98.0`、`rolldown` `1.3.4` → `1.5.0`、`vite` `8.4.1` → `8.4.3`。catalog 是伞根真源，同步投影到 11 个仓的生成物。`github-slugger` `2.0.0`、`fast-check` `4.11.0`、`typescript` `7.0.2`、`vitest` `5.1.2`、`react` / `react-dom` `19.3.1` 等其余第三方查 registry 已是最新，未动；`@deepseek-ai/*` 宿主线不在本次范围。
+- **`LogPanelAction` 新增必填 `id`，React key 改用它。** oxlint `1.98.0` 的 `react/no-array-index-key` 在旧的 `log-action-${index}` 上报错；修复取「动作有稳定身份」这一条，不用禁用指令或下标兜底：身份由调用方给的 `id` 承担，内置复制动作固定为 `copy`。`actions` 除本仓测试夹具外没有调用点（各个消费仓都没用这条 prop），但它是公开类型，按破坏性变更记录。
+- **rolldown 升到 `1.5.0` 后重新实测了 `minify` 键与注释档位的关系。** `lib/build-artifacts.ts` 与 `test/build-artifacts.test.ts` 的实测注记改到 `1.5.0`，并纠正旧结论：`{}` 与 `{compress:false}` 产物逐字节相同，`{compress:true,mangle:false}` 因启用压缩而不同；判据本身仍成立——只要下发 `minify` 键，jsdoc 与普通块注释就降到 legal-only，只有省掉该键才整份保留，代码不变。
+- **安装探针与伞根真源重新同步（`probe-install.mjs`）。** 探针现在要求目标目录带 `.probe-install-ok` 标记，并拒绝 `package.json` 带 `workspaces` 或落在工作区树里的目录；校验 Node `>=24.22.3` 与 npm `>=9`（POSIX 按 PATH 找 npm）；说明符仍按发布名 / semver 范围 / dist-tag / `file:` tarball 收，工作区协议与 git、http(s)、ssh 来源当场拒绝；全部输入校验通过后才原子改写 manifest，再依次跑 `npm install --package-lock-only` 与 `npm ci`。锁覆盖检查要求每条 `node_modules/` 条目带非空 integrity（`inBundle` 由父包摘要覆盖，`link` 一律拒绝），`npm ci` 之后逐条回读 `node_modules/<name>/package.json` 的名字与版本，与锁不一致即判红。
+- **`typecheck` 增加探针的 JS 检查。** 新增 `tsconfig.probe.json`（`allowJs` / `checkJs`），`typecheck` 脚本先跑正式面再跑探针，探针的 JSDoc 类型因此进入本仓类型检查。
+- **CI 探针目录先写标记。** install-matrix 在 `npm init` 前 `touch .probe-install-ok`，作为「允许改写并清空该目录」的显式放行。
+- **`vitest.config.ts` 把 Node 地板并入收集面门控。** 低于 `24.22.3` 的运行时整份移出 `test/probe-install.test.ts`，与 win32 的 POSIX 子进程门控同一层表达。
+
+### Fixed
+
+- **两份 README 的 dsh 徽章更新到 `^0.3.0-rc.2`，caret 窗口的表述同步纠正。** 正文的钉版说明此前已随宿主线更新，徽章仍停在 `^0.2.3-alpha.4`；窗口原文把 `^0.2.3-alpha.4` 说成收得进 `0.2` 线上更晚的正式版与预发布，实际只收 `0.3.0` 元组的预发布，`0.3.1-rc.1` 这类更晚 patch 的预发布落在默认窗口外。同段末尾对宿主装载门的解释也改了：`{includePrerelease:true}` 的效果是更晚 patch 的预发布也同样通过，不再写成只有同元组预发布参与。
+- **两处宿主线注释同步前移。** `lib/tool-events.ts` 的 PTC 段与 `test/text.test.ts` 的「开发基线」注释从 `^0.2.3-alpha.4` 改到 `^0.3.0-rc.2`。
+- **`lib/job-outcome.ts` 的 `KillableProcess` 注释改回官方签名。** 官方 `ShellProcess.kill()` 返回 `boolean`，此前写成 `Promise<boolean>`；接收 `unknown` 并接管 thenable 的理由改为「替身与其它实现可能交回可等待对象」，代码不变。
+
+### Tests
+
+- `pnpm --config.verify-deps-before-run=false run check` 通过：84 个测试文件 / 1822 条测试，覆盖率四项 100%（行 2737/2737、语句 2783/2783、函数 555/555、分支 2095/2095）。
+- `./tool` 的发布声明图在 `skipLibCheck: false` 下解析通过（TypeScript 7.0.2，`@deepseek-ai/dsh-package-manifest` 0.3.0-rc.2 与 Node 类型在场，`lib` 含 `ESNext.Disposable`）。
+
 ## 0.3.4
 
 ### alpha.4 host adaptation

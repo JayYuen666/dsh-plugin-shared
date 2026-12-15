@@ -567,9 +567,10 @@ describe("invokedDirectly", () => {
 describe("minify 档位", () => {
   it("isCompressingMinify：只看 minify 键下不下发，与 compress 取值无关", () => {
     // 期望值独立写明，不从实现推导。判据是「产物会不会进 rolldown 的 minify 通道」，
-    // 实测依据（rolldown 1.3.4，esm 输出）：收到任何 minify 键，注释就已降到 legal-only；
-    // {compress:false} / {compress:true,mangle:false} / {} 三种形态产物逐字节相同，只有省略键
-    // 才保留 jsdoc 与 @__PURE__。所以 compress:false 也是「进了 minify 通道」，注释照降。
+    // 实测依据（rolldown 1.5.0，esm 输出）：收到任何 minify 键，普通块注释与 jsdoc 就已降到
+    // legal-only，{compress:false} / {compress:true,mangle:false} / {} 三种形态都只留法律注释与
+    // @__PURE__（产物字节不全同，但注释档位一致）；只有省掉 minify 键才保留全部注释。所以
+    // compress:false 也是「进了 minify 通道」，注释照降。
     assert.equal(isCompressingMinify(true), true);
     assert.equal(isCompressingMinify(false), false);
     assert.equal(isCompressingMinify({ compress: true, mangle: false }), true);

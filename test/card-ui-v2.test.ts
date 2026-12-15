@@ -729,7 +729,11 @@ describe("日志面板", () => {
     const view = await mount(
       createElement(
         LogPanel,
-        { label: "重建作业 #a3f2", tone: "ok", actions: [{ label: "复制", onClick: onCopy }] },
+        {
+          label: "重建作业 #a3f2",
+          tone: "ok",
+          actions: [{ id: "copy-external", label: "复制", onClick: onCopy }],
+        },
         "第 1 行",
       ),
     );
@@ -892,8 +896,8 @@ describe("日志面板", () => {
       createElement(LogPanel, {
         label: "作业",
         actions: [
-          { label: "重试", onClick: noop },
-          { label: "重试", onClick: noop },
+          { id: "retry-a", label: "重试", onClick: noop },
+          { id: "retry-b", label: "重试", onClick: noop },
         ],
       }),
     );

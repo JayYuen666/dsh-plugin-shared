@@ -6,6 +6,16 @@ import { hasContent } from "./empty.ts";
 
 /** 日志面板头部的一个动作按钮。 */
 export interface LogPanelAction {
+  /**
+   * 稳定身份：同一次挂载内必须唯一，跨渲染保持不变。
+   *
+   * 不能拿 `label` 顶替：内置复制动作点一次就把标签换成「已复制」，拿标签当身份等于每次
+   * 点击都换一个实例，旧按钮连同键盘焦点一起被卸载。也不能拿数组下标顶替：动作按位置排列
+   * 而外部动作可在前面插入，下标会跟着变。
+   *
+   * 内置复制动作（`copyText` + `copyLabel`）占用 `copy`，调用方不得复用这个 id。
+   */
+  readonly id: string;
   label: string;
   onClick: () => void;
 }
@@ -110,6 +120,7 @@ export function LogPanel(props: {
     copySource === null
       ? null
       : {
+          id: "copy",
           label: copied ? (props.copiedLabel ?? copySource.label) : copySource.label,
           onClick: (): void => {
             const clipboard = clipboardOf();
@@ -152,16 +163,13 @@ export function LogPanel(props: {
           ? createElement(
               "span",
               { className: "dsu-logActions" },
-              ...actions.map((action, index) =>
+              ...actions.map((action) =>
                 createElement(
                   "button",
                   {
-                    // 只用 label 当 key 会在「两个同名动作」或「外部动作恰好也叫复制」时
-                    // 撞成重复 key：React 会复用错实例，点击落到另一个按钮上。
-                    // 所以只取位置，**绝不把 label 拼进 key**：内置复制动作点一次就把标签换成
-                    // 「已复制」，拼进去等于每次点击都换一个实例——旧按钮连同键盘焦点一起被
-                    // 卸载，焦点掉到 `body`，按 Tab 的用户要从头再走一遍。
-                    key: `log-action-${index}`,
+                    // 身份取动作自带的 `id`：`label` 会随点击变化，位置会被前插的外部动作顶走，
+                    // 两者都不能当 key（详见 LogPanelAction.id）。
+                    key: action.id,
                     type: "button",
                     className: "dsu-logAction",
                     onClick: action.onClick,

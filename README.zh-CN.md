@@ -12,7 +12,7 @@
   <a href="https://github.com/JayYuen666/dsh-plugin-shared/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-plugin-shared/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
   <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.4-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.3.0--rc.2-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -89,7 +89,7 @@ import { isRecord, fieldOf } from "@jayyuen66/dsh-plugin-shared/tool";
 | 要求 | 值 |
 | --- | --- |
 | Node.js | `>=24.22.3`——本包统一的发布下限；宿主能否启动仍由宿主自己的 `engines.node` 决定 |
-| dsh | `^0.2.3-alpha.4`，声明为 **optional** peer（import 本包不需要宿主存在） |
+| dsh | `^0.3.0-rc.2`，声明为 **optional** peer（import 本包不需要宿主存在） |
 | 模块形态 | 仅 ESM。`require()` 只在支持 `require(esm)` 的 Node 上可用 |
 | Tree shaking | `"sideEffects": ["./dist/client.js"]`——只有客户端 UMD 标为有副作用，其余产物仍可 tree shaking |
 
@@ -103,8 +103,8 @@ import { isRecord, fieldOf } from "@jayyuen66/dsh-plugin-shared/tool";
 - **宿主包写进 `dependencies` 会让消费方的宿主无法工作。** profile 用 `nodeLinker: hoisted` 与 `autoInstallPeers: false` 安装，于是列在 `dependencies` 里的宿主包会被安装成真实目录，与宿主进程已加载的那份并存。这条契约当初钉住的具体失效落在宿主 `0.2.2` 线上：那时的 dsh-tools 用一枚普通 `Symbol`（不是 `Symbol.for`）作工具运行期调度键，符号身份按模块实例计算，profile 副本永远接不上宿主的调度槽，原生工具调用逐次失败，而构建、类型检查与覆盖率门在此之前全部照绿。宿主后来的重构已移除该调度键（`0.2.3` 源码里已无此符号），契约仍按 manifest 面保留：本包只经宿主自己那一份消费宿主代码。
 - **`@deepseek-ai/dsh-output-retention` 是唯一必需 peer。** 它是值导入（`truncateEnd`），运行期由宿主提供；在 `peerDependenciesMeta` 里明写成 `"optional": false`，不靠"没写就等于必需"，因为没写进那张表对 npm 7+ 就是硬要求。
 - **其余 peer 都是 optional。** 除裸 `@deepseek-ai/dsh`（只声明宿主版本线）外，它们大多只承载类型声明；三个按子路径收窄的值导入 peer 是例外：`react` 与 `react-dom` 被 `./client` 按值导入，`@deepseek-ai/dsh-typert-protocol` 被 `./tool` 按值导入。三者仍是 optional，只有取用对应子路径的消费方才需要它们在场。`devDependencies` 保存精确的开发线，其中包括经 `dsh-session` 进入类型面的 `@deepseek-ai/dsh-llm` 与 `@deepseek-ai/dsh-util-values`、PTC 两个载荷的官方真源 `@deepseek-ai/dsh-tool-registry-ptc`，以及 `ToolErrorIdentity` 的真源 `@deepseek-ai/dsh-tools`。profile 不装 peer，所以不会产生副本。
-- **版本要求把装载门与构建基线分开。** 每条 `@deepseek-ai/dsh-*` peer 与 `engines.dsh` 写同一条窗口——`^0.2.3-alpha.4`，单条宿主线。caret 的预发布比较只吃自己那条 patch 元组，所以 `^0.2.3-alpha.4` 收得进 `0.2.3-alpha.4` 与 `0.2` 线上更晚的正式版/预发布，收不进 `0.2.2` 及更早的版本；宿主自己那道比较带 `{includePrerelease:true}`，正是这一档让同元组预发布参与。代价是量出来写在这里的：npm 逐条 peer 独立解析，宿主家族每一枚包内部又把自己的那条线精确钉住（`0.2.3-alpha.4` 要求 cordis `~4.2.0-alpha.3`、schemastery `~3.20.0-alpha.3`），所以消费者把宿主钉在旧线时仍可能止步 `ERESOLVE`，同一条树落在受支持的线上则可解。pnpm——本工作区支持、也是宿主 `dsh plugin add` 在用的安装器——两种形状都解得出，只打一条 peer 告警。装载门两边都不受影响，因为宿主比较 `engines.dsh` 时带 `includePrerelease: true`。`devDependencies` 精确锁定本仓编译与测试用的那一线（`0.2.3-alpha.4`），且必须统一：一棵树里只有一份 `dsh-session`，nominal 类型才互相认得。`@deepseek-ai/cordis` 在 `devDependencies` 里精确锁定 `4.2.0-alpha.3`；peer 范围是同一条单线窗口 `^4.2.0-alpha.3`，旧 rc 线的 `||` 并集已不再保留。install-matrix 探针在运行期枚举发布出去的 `exports` 表，不再照抄一份清单。`test/publish-manifest.test.ts` 分别检查这几件事。
-- 已知上游类型图前提：发布出去的 `./tool` 声明经 `dsh-session` 触达 `@deepseek-ai/dsh-util-values` 与 `@deepseek-ai/dsh-llm`，并直接点名 `@deepseek-ai/dsh-tool-registry-ptc` 与 `@deepseek-ai/dsh-tools`。在 alpha.4 上，`dsh-llm` 的声明还为 `LocalizedText` 导入 `@deepseek-ai/dsh-package-manifest`，所以开 `skipLibCheck: false` 的消费方也必须能解析到它。按当前钉住的 `0.2.3-alpha.4` 线，用 `skipLibCheck: false` 导入 `./tool` 可通过。`./tool` 的两个消费方（dsh-danger-guard、dsh-quality-gate）为此在 `devDependencies` 里钉了 PTC 与 tools 两枚包，让自己的严格类型检查能解析到它们。
+- **版本要求把装载门与构建基线分开。** 每条 `@deepseek-ai/dsh-*` peer 与 `engines.dsh` 写同一条窗口——`^0.3.0-rc.2`，单条宿主线。caret 的预发布比较只吃自己那条 patch 元组，所以 `^0.3.0-rc.2` 收得进 `0.3.0-rc.2`、`0.3.0` 正式版与更晚的 `0.3.x` 正式版，收不进 `0.3.1-rc.1` 这类更晚 patch 的预发布，也收不进 `0.2` 线的任何版本；宿主装载门那一道比较带 `{includePrerelease:true}`，更晚 patch 的预发布（如 `0.3.1-rc.1`）同样通过。代价是量出来写在这里的：npm 逐条 peer 独立解析，宿主家族每一枚包内部又把自己的那条线精确钉住（`0.3.0-rc.2` 要求 cordis `~4.2.0`、schemastery `~3.20.0`），所以消费者把宿主钉在旧线时仍可能止步 `ERESOLVE`，同一条树落在受支持的线上则可解。pnpm——本工作区支持、也是宿主 `dsh plugin add` 在用的安装器——两种形状都解得出，只打一条 peer 告警。装载门两边都不受影响，因为宿主比较 `engines.dsh` 时带 `includePrerelease: true`。`devDependencies` 精确锁定本仓编译与测试用的那一线（`0.3.0-rc.2`），且必须统一：一棵树里只有一份 `dsh-session`，nominal 类型才互相认得。`@deepseek-ai/cordis` 在 `devDependencies` 里精确锁定 `4.2.0`；peer 范围是同一条单线窗口 `^4.2.0`，旧 rc 线的 `||` 并集已不再保留。install-matrix 探针在运行期枚举发布出去的 `exports` 表，不再照抄一份清单。`test/publish-manifest.test.ts` 分别检查这几件事。
+- 已知上游类型图前提：发布出去的 `./tool` 声明经 `dsh-session` 触达 `@deepseek-ai/dsh-util-values` 与 `@deepseek-ai/dsh-llm`，并直接点名 `@deepseek-ai/dsh-tool-registry-ptc` 与 `@deepseek-ai/dsh-tools`。在 rc.2 上，`dsh-llm` 的声明还为 `LocalizedText` 导入 `@deepseek-ai/dsh-package-manifest`，所以开 `skipLibCheck: false` 的消费方也必须能解析到它。按当前钉住的 `0.3.0-rc.2` 线，用 `skipLibCheck: false` 导入 `./tool` 可通过。`./tool` 的两个消费方（dsh-danger-guard、dsh-quality-gate）为此在 `devDependencies` 里钉了 PTC 与 tools 两枚包，让自己的严格类型检查能解析到它们。
 
 ### shared 的版本下限
 
@@ -262,7 +262,7 @@ const artifacts = await buildClientArtifacts({
 - **`shrinkJsonlTail` 不归一预算。** `NaN` 与 `+Infinity` 会整段关掉收缩；`0`、负数与 `-Infinity` 仍会收缩到最多两行。触发策略（包括"0 表示永不裁剪"）与错误处理都归调用方。
 - **`jobOutcomeOf` 抄的是宿主 bash 工具的文案。** 测试检查的是 `exit code: N` / `signal: NAME` 这些字面量，不是与上游函数逐字相等——那个函数无法从已发布包里 import。上游哪天改措辞，本包不会报错，显示文本仍是本包自己的。
 - **`editPathOf` 只认一种只读写法。** 只有 `str_replace_editor` 且 `command: "view"` 才是 `read-view`；其余带 `file_path` 的工具一律按 `write` 处理，不再做其他判断。
-- **PTC 载荷来自官方包。** `lib/tool-events.ts` 从 `@deepseek-ai/dsh-tool-registry-ptc/types` re-export 两个载荷类型，`SessionEventMap` 增补也由官方包自带；本包不再声明自己的副本，也不再自己增补映射。`engines.dsh` 与每条 dsh peer 现在都收在单条 `^0.2.3-alpha.4` 上，窗口里只有这一代宿主，旧 rc 线「增补换过宿主包」的理由不再适用。`test/tool-events-ptc-keys.ts` 是编译期的探针：任一事件键从联合里消失或 re-export 断掉，`pnpm typecheck` 先于任何消费方红出来——运行期断言做不到，因为类型已被擦除。裸说明符会存活进发布出去的 `dist/types/tool-events.d.ts`，所以 shared 把该包声明为 **optional peer**：不碰 PTC 载荷的 `./tool` 消费方不会被安装器要求装它；真正引用 PTC 载荷类型或自建 PTC 事件的消费方（当前是 dsh-danger-guard、dsh-quality-gate），才需要在各自 `devDependencies` 里钉同一枚包。`skipLibCheck` 会把未解析的 import 静默吞掉，所以「tsc 绿」不等于解析到位。
+- **PTC 载荷来自官方包。** `lib/tool-events.ts` 从 `@deepseek-ai/dsh-tool-registry-ptc/types` re-export 两个载荷类型，`SessionEventMap` 增补也由官方包自带；本包不再声明自己的副本，也不再自己增补映射。`engines.dsh` 与每条 dsh peer 现在都收在单条 `^0.3.0-rc.2` 上，窗口里只有这一代宿主，旧 rc 线「增补换过宿主包」的理由不再适用。`test/tool-events-ptc-keys.ts` 是编译期的探针：任一事件键从联合里消失或 re-export 断掉，`pnpm typecheck` 先于任何消费方红出来——运行期断言做不到，因为类型已被擦除。裸说明符会存活进发布出去的 `dist/types/tool-events.d.ts`，所以 shared 把该包声明为 **optional peer**：不碰 PTC 载荷的 `./tool` 消费方不会被安装器要求装它；真正引用 PTC 载荷类型或自建 PTC 事件的消费方（当前是 dsh-danger-guard、dsh-quality-gate），才需要在各自 `devDependencies` 里钉同一枚包。`skipLibCheck` 会把未解析的 import 静默吞掉，所以「tsc 绿」不等于解析到位。
 
 ## <img src="https://api.iconify.design/lucide/lock.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 数据与隐私
 

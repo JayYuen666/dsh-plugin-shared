@@ -1,7 +1,9 @@
 // probe-install.mjs 的子进程级测试：PATH 注入假 npm（sh 脚本），验证说明符契约、manifest
-// 形状校验、两步调用的顺序与参数、第一步失败不跑 ci、npm 无法启动的诊断。
-// 平台门控在配置层：Windows 的 spawnSync 不经 shell 解析不到 sh 脚本，所以 vitest.config.ts
-// 在 win32 上把本文件与 test/platform/posix/** 一起排除出收集面，源码里不再出现 skipIf。
+// 形状校验、npm 版本 / lockfile-only / ci 的调用顺序与参数、第一步失败不跑 ci、npm 无法启动
+// 的诊断。
+// 平台/运行时门控在配置层：Windows 的 spawnSync 不经 shell 解析不到 sh 脚本，所以
+// vitest.config.ts 在 win32 上把本文件与 test/platform/posix/** 一起排除出收集面；探针自身
+// 拒绝 Node <24.22.3，低于该线的运行时也由配置整份移出收集面。
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -15,6 +17,8 @@ const FIXTURE_NAME = "probe-fixture";
 const BASE_MANIFEST = `${JSON.stringify({ name: FIXTURE_NAME, version: "1.0.0" })}\n`;
 const INSTALL_ARGS = "install --package-lock-only --include=dev --no-audit --no-fund";
 const CI_ARGS = "ci --include=dev --no-audit --no-fund";
+const VERSION_ARGS = "--version";
+const MARKER = ".probe-install-ok";
 
 interface FixtureManifest {
   dependencies?: Record<string, string>;
@@ -28,12 +32,14 @@ interface Fixture {
   cleanup: () => Promise<void>;
 }
 
-/** 假 npm 的 lockfile 形态：ok 带 integrity；no-integrity 缺哈希（git / http tarball 的形状）；
- *  no-entry 里根本没有条目（"装了个寂寞"）；none 干脆不写锁。 */
+/** 假 npm 的 lockfile 形态：ok 带 integrity 并按锁名造 node_modules/<name>/package.json
+ *  （供探针的收尾回读）；no-integrity 缺哈希（git / http tarball 的形状）；no-entry 里根本
+ *  没有条目（"装了个寂寞"）；none 干脆不写锁。 */
 type LockMode = "ok" | "no-integrity" | "no-entry" | "none";
 
-/** 假 npm 把收到的参数按行追加到 $FAKE_NPM_LOG；install 步的退出码由 FAKE_NPM_INSTALL_EXIT 控制。
- *  锁文件由 lockgen 按当次 package.json 现造——被测脚本的收尾校验读的就是这一份。 */
+/** 假 npm 把收到的参数按行追加到 $FAKE_NPM_LOG；对 --version 固定回 11.0.0（满足探针的
+ *  npm >= 9），install 步的退出码由 FAKE_NPM_INSTALL_EXIT 控制。锁文件与 node_modules 由
+ *  lockgen 按当次 package.json 现造——被测脚本的收尾校验读的就是这两份。 */
 async function makeFixture(
   installExit?: number,
   npmMissing = false,
@@ -47,7 +53,7 @@ async function makeFixture(
   await writeFile(
     lockgen,
     [
-      'import { readFileSync, writeFileSync } from "node:fs";',
+      'import { mkdirSync, readFileSync, writeFileSync } from "node:fs";',
       'if (process.env["FAKE_NPM_LOCK_MODE"] === "none") { process.exit(0); }',
       'const m = JSON.parse(readFileSync("package.json", "utf8"));',
       'const packages = { "": { name: m.name, version: m.version } };',
@@ -57,6 +63,11 @@ async function makeFixture(
       '    const entry = { version: "1.0.0", resolved: "https://registry.npmjs.org/" + name };',
       '    if (process.env["FAKE_NPM_LOCK_MODE"] !== "no-integrity") { entry.integrity = "sha512-fake"; }',
       '    packages["node_modules/" + name] = entry;',
+      '    if (process.env["FAKE_NPM_LOCK_MODE"] === "ok") {',
+      '      const dir = "node_modules/" + name;',
+      "      mkdirSync(dir, { recursive: true });",
+      String.raw`      writeFileSync(dir + "/package.json", JSON.stringify({ name, version: "1.0.0" }) + "\n");`,
+      "    }",
       "  }",
       "}",
       String.raw`writeFileSync("package-lock.json", JSON.stringify({ name: m.name, lockfileVersion: 3, packages }, null, 2) + "\n");`,
@@ -67,6 +78,10 @@ async function makeFixture(
   const shim = [
     "#!/bin/sh",
     String.raw`printf '%s\n' "$*" >> "$FAKE_NPM_LOG"`,
+    'if [ "$1" = "--version" ]; then',
+    '  echo "11.0.0"',
+    "  exit 0",
+    "fi",
     'if [ "$1" = "install" ] && [ -n "$FAKE_NPM_INSTALL_EXIT" ]; then',
     "  exit $FAKE_NPM_INSTALL_EXIT",
     "fi",
@@ -81,6 +96,7 @@ async function makeFixture(
     await chmod(npm, 0o755);
   }
   await writeFile(path.join(dir, MANIFEST), BASE_MANIFEST);
+  await writeFile(path.join(dir, MARKER), "");
   return {
     dir,
     run: (args) =>
@@ -88,7 +104,7 @@ async function makeFixture(
       spawnSync(process.execPath, [SCRIPT, ...args], {
         cwd: dir,
         encoding: "utf8",
-        // 子进程必须自己到时：两步假 npm 都真起 node 进程，任何一步卡住（或将来夹具里多一步）
+        // 子进程必须自己到时：几步假 npm 都真起 node 进程，任何一步卡住（或将来夹具里多一步）
         // 都会让 CI 在这一格挂到 job 级超时。到时被杀后 status/signal 与「脚本报错」可区分，
         // 断言读的是 calls/status，不是时长。
         timeout: 120_000,
@@ -124,14 +140,35 @@ const readManifest = (dir: string): FixtureManifest =>
   JSON.parse(readFileSync(path.join(dir, MANIFEST), "utf8")) as FixtureManifest;
 
 describe("probe-install.mjs（假 npm 子进程）", () => {
-  it("两步调用顺序与参数：先 lockfile-only 再 ci，两步都带 --include=dev", async () => {
+  it("调用顺序与参数：先查 npm 版本，再 lockfile-only，最后 ci，install 与 ci 都带 --include=dev", async () => {
     const fx = await makeFixture();
     try {
       const result = fx.run(["ms"]);
 
       expect(result.status).toBe(0);
-      await expect(fx.calls()).resolves.toStrictEqual([INSTALL_ARGS, CI_ARGS]);
+      await expect(fx.calls()).resolves.toStrictEqual([VERSION_ARGS, INSTALL_ARGS, CI_ARGS]);
     } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("POSIX 忽略继承的 npm_execpath，按 PATH 找 npm", async () => {
+    const fx = await makeFixture();
+    const foreignCli = path.join(fx.dir, "foreign-npm-cli.js");
+    await writeFile(foreignCli, "");
+    const previous = process.env["npm_execpath"];
+    process.env["npm_execpath"] = foreignCli;
+    try {
+      const result = fx.run(["ms"]);
+
+      expect(result.status).toBe(0);
+      await expect(fx.calls()).resolves.toStrictEqual([VERSION_ARGS, INSTALL_ARGS, CI_ARGS]);
+    } finally {
+      if (previous === undefined) {
+        delete process.env["npm_execpath"];
+      } else {
+        process.env["npm_execpath"] = previous;
+      }
       await fx.cleanup();
     }
   });
@@ -152,9 +189,12 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
   it("tarball 阶段契约：--prod 写 dependencies，file: 说明符放行", async () => {
     const fx = await makeFixture();
     try {
-      expect(fx.run(["--prod", "@jayyuen66/dsh-plugin-shared@file:/tmp/pkg/x.tgz"]).status).toBe(0);
+      const tarball = path.join(fx.dir, "x.tgz");
+      await writeFile(tarball, "");
+
+      expect(fx.run(["--prod", `@jayyuen66/dsh-plugin-shared@file:${tarball}`]).status).toBe(0);
       expect(readManifest(fx.dir).dependencies).toStrictEqual({
-        "@jayyuen66/dsh-plugin-shared": "file:/tmp/pkg/x.tgz",
+        "@jayyuen66/dsh-plugin-shared": `file:${tarball}`,
       });
     } finally {
       await fx.cleanup();
@@ -234,7 +274,7 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
     }
   });
 
-  it("祖先目录带 workspaces 也拒绝（npm 会向上查找工作区根）", async () => {
+  it("祖先目录带 workspaces 也拒绝（探针按隔离策略拒绝）", async () => {
     const fx = await makeFixture();
     const parent = path.join(fx.dir, "..", `probe-install-ws-${String(Date.now())}`);
     try {
@@ -245,6 +285,7 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
         `${JSON.stringify({ name: "ws-root", version: "1.0.0", workspaces: ["probe"] })}\n`,
       );
       await writeFile(path.join(inner, MANIFEST), BASE_MANIFEST);
+      await writeFile(path.join(inner, MARKER), "");
       // oxlint-disable-next-line node/no-sync -- 被测对象是同步编排的 CLI
       const result = spawnSync(process.execPath, [SCRIPT, "ms"], {
         cwd: inner,
@@ -292,7 +333,7 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
       const result = fx.run(["ms"]);
 
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain("没有 integrity");
+      expect(result.stderr).toContain("没有非空 integrity");
       expect(result.stderr).toContain("ms");
     } finally {
       await fx.cleanup();
@@ -329,7 +370,7 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
       const result = fx.run(["ms"]);
 
       expect(result.status).toBe(1);
-      await expect(fx.calls()).resolves.toStrictEqual([INSTALL_ARGS]);
+      await expect(fx.calls()).resolves.toStrictEqual([VERSION_ARGS, INSTALL_ARGS]);
     } finally {
       await fx.cleanup();
     }
@@ -340,7 +381,7 @@ describe("probe-install.mjs（假 npm 子进程）", () => {
     try {
       const result = fx.run(["ms"]);
 
-      expect(result.status).toBe(1);
+      expect(result.status).toBe(2);
       expect(result.stderr).toContain("npm 无法启动");
       await expect(fx.calls()).resolves.toStrictEqual([]);
     } finally {

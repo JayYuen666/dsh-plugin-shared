@@ -260,6 +260,8 @@ jobs:
           set -euo pipefail
           tarball="$(find /tmp/pkg/npm -name '*.tgz' -print -quit)"
           mkdir -p /tmp/probe && cd /tmp/probe
+          # 探针会改写 package.json 并清空 node_modules：marker 是它在 CI 一次性目录里的显式放行。
+          touch .probe-install-ok
           npm init -y >/dev/null
           # 安装编排收进仓根的 probe-install.mjs：范围 → package.json → 只解析 lockfile →
           # npm ci 按 lockfile 哈希校验安装。scorecard 的 PinnedDependencies 对 run 块里任何

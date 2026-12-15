@@ -5,21 +5,32 @@ import { COVERAGE_EXCLUDES, definePackageConfig } from "./config/vitest.base.ts"
 // 分母、也不会触发 assertCoverageIncludeMatches 的普查（那条只要求「每个模式命中至少一份文件」，
 // `lib/**/*.ts` 永远满足），于是四项 100% 在少统计一部分源码时照样全绿。
 /**
- * 平台门控只在配置层表达：请求被测脚本的子进程用 sh 假体（PATH 注入的假 npm、假 tsc），
- * 而 Windows 的 spawnSync 不经 shell 解析不到 sh 脚本——那组用例在 win32 上收集进来就只会红。
- * 源码里不再写 skipIf（仓内 silent-skip 门禁零容忍），所以排除落在这一层。
+ * 平台/运行时门控只在配置层表达：请求被测脚本的子进程用 sh 假体（PATH 注入的假 npm、假 tsc），
+ * 而 Windows 的 spawnSync 不经 shell 解析不到 sh 脚本——那组用例在 win32 上收集进来就只会红；
+ * 探针自身拒绝 Node <24.22.3；低于该线的运行时若不排除，每条用例都会红。源码里不再写
+ * skipIf（仓内 silent-skip 门禁零容忍），所以排除落在这一层。
  */
 const POSIX_SUBPROCESS_SUITE = process.platform !== "win32";
+const NODE_SUPPORTS_PROBE = (() => {
+  const [major = 0, minor = 0, patch = 0] = process.versions.node.split(".").map(Number);
+  return major > 24 || (major === 24 && (minor > 22 || (minor === 22 && patch >= 3)));
+})();
 
-/** win32 上需要整份移出收集面的文件：都是「平台前提不成立时收集进来就只会红」的那一类。 */
-const excludedTestFiles: string[] = POSIX_SUBPROCESS_SUITE
-  ? []
-  : [
-      // 子进程级用例用 PATH 注入的 sh 假体，Windows 的 spawnSync 不经 shell 解析不到它。
-      "test/probe-install.test.ts",
-      // 符号链接需要管理员权限，目录里全是 POSIX 专属前提。
-      "test/platform/posix/**",
-    ];
+/** 需要整份移出收集面的文件：都是「前提不成立时收集进来就只会红」的那一类。 */
+const excludedTestFiles: string[] = [
+  ...new Set([
+    ...(POSIX_SUBPROCESS_SUITE
+      ? []
+      : [
+          // 子进程级用例用 PATH 注入的 sh 假体，Windows 的 spawnSync 不经 shell 解析不到它。
+          "test/probe-install.test.ts",
+          // 符号链接需要管理员权限，目录里全是 POSIX 专属前提。
+          "test/platform/posix/**",
+        ]),
+    // 探针自身拒绝 Node <24.22.3；本机低于该线时整份不收集，不在源码里放宽版本下限。
+    ...(NODE_SUPPORTS_PROBE ? [] : ["test/probe-install.test.ts"]),
+  ]),
+];
 
 export default definePackageConfig({
   coverageInclude: ["lib/**/*.{ts,tsx,mts,cts}"],
