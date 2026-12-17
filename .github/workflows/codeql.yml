@@ -49,7 +49,7 @@ jobs:
           # 所以这里的理由不是「下游步骤会执行依赖里的脚本」，而是最小权限本身。
           persist-credentials: false
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
       # id 只为下一步能读到 outcome 而存在：continue-on-error 把这一步的失败折成
@@ -62,7 +62,7 @@ jobs:
         # 质量无关的红。只对 fork PR 容错，其余事件仍判红；跳过整步更糟——被跳过的必检按官方
         # Status checks 页会记作 Success，等于「未扫描即绿」。
         continue-on-error: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: /language:${{ matrix.language }}
       # 可见性补丁：容错那一支会让 job 结论与「扫描成功并上传」逐字相同，而安全面板里
