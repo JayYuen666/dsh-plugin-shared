@@ -110,7 +110,7 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
   "vitest/prefer-describe-function-title": {
     kind: "与已启用规则互斥",
     measured: 48,
-    note: "要求 `describe(fn)`，而 valid-title 要求字符串字面量（oxlint 1.85 的 valid-title 是 DummyRule、无任何选项）；上游 recommended 收的是 valid-title，取它，26 处 `describe(fn)` 按代码改成同名字符串",
+    note: "要求 `describe(fn)`，而 valid-title 默认要求字符串标题（oxlint 1.85 时它是 DummyRule，1.98 已实现并带 `ignoreTypeOfDescribeName` 等选项）；上游 recommended 收的是 valid-title，取它，存量 `describe(fn)` 按代码改成同名字符串",
   },
   "vitest/prefer-to-be-truthy": {
     kind: "实测有害",
@@ -1243,15 +1243,26 @@ export const BASE_RULES: RuleTable = {
 
 /**
  * 两种测试文件的形态规则，唯一来源，不许两处各写一份：
- *  - {@link CASE_FILE_PATTERNS}：**用例文件**本身（vitest 结构类判断只落在这里）；
+ *  - {@link CASE_FILE_PATTERNS}：**用例文件**本身（vitest 结构类判断只落在这里），含类型测试
+ *    命名 `*.test-d.ts(x)`——oxlint 1.98 起把 `*.test-d.*` / `*.spec-d.*` 识别为测试文件；
  *  - {@link SPEC_FILE_PATTERNS}：spec 命名的用例，只认目录约定下的位置（`__tests__/`
- *    与 `test/`），散在源码树里的 `*.spec.ts` 不算——那更可能是与 vitest 无关的规格件；
+ *    与 `test/`），散在源码树里的 `*.spec.ts` / `*.spec-d.ts` 不算——那更可能是与 vitest 无关的规格件；
  *  - 整个测试树的目录通配（`test/**` 与 `__tests__/**` 两种前缀）：含测试数据与 helper，
  *    只享受 {@link TEST_OVERRIDES} 的规模/类型豁免，**不**享受 vitest 结构类判断——
  *    helper 模块没有用例结构，套上 expect-expect 一类只会整片误报。
  */
-const CASE_FILE_PATTERNS: string[] = ["**/*.test.ts", "**/*.test.tsx"];
-const SPEC_FILE_PATTERNS: string[] = ["**/__tests__/**/*.spec.ts", "**/test/**/*.spec.ts"];
+const CASE_FILE_PATTERNS: string[] = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.test-d.ts",
+  "**/*.test-d.tsx",
+];
+const SPEC_FILE_PATTERNS: string[] = [
+  "**/__tests__/**/*.spec.ts",
+  "**/test/**/*.spec.ts",
+  "**/__tests__/**/*.spec-d.ts",
+  "**/test/**/*.spec-d.ts",
+];
 
 const TEST_FILES: string[] = [...CASE_FILE_PATTERNS, "**/test/**", "**/__tests__/**"];
 

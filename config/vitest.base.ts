@@ -2,7 +2,7 @@
 //
 // 为什么是 TS 而不是每包一份零 import 的 `.mjs` 纯对象：早年的理由是"vitest 会把配置复制到
 // `node_modules/.vite-temp/` 再加载，从那里解析 `vitest` 会被 node_modules 边界截断"。近版
-// （vitest 5.1.1 + Vite 8.3.8）实测三条都与该理由相反：`.mjs` 里 import `vitest/config` 通过、
+// （vitest 5.1.2 + Vite 8.4.4）实测三条都与该理由相反：`.mjs` 里 import `vitest/config` 通过、
 // 改名 `.ts` 同样通过。TS 形态的净收益：判断能写理由、能被 `defineConfig` 的类型检查、能把
 // 各份配置里逐字相同的公共部分收成一份。各包配置从此只留**自己的差异**：覆盖率 `include` 的
 // 范围、确有必要的逐键覆盖项、以及与覆盖率无关的 test 字段。
@@ -244,6 +244,11 @@ function coverageIncludeCensus(patterns: readonly string[], exclude: readonly st
  * 恰有另一份 React，就会静默换成另一份实例。`resolve.dedupe` 在解析期按 Vite 根去重，
  * 不经过 cwd，且子路径（`react/jsx-runtime`、`react-dom/client`）仍走原包的 exports 映射
  * ——同一个模块 id 由 dedupe 保证，mock 与共享组件因此仍落在同一个实例上。
+ *
+ * rolldown 也进 dedupe：Vite 8.4.4 声明 rolldown ~1.5.0，不同安装布局下测试里经 Vite
+ * 加载的构建编排（build-host.mjs 等）可能解析到 Vite 自己的嵌套副本，而磁盘构建脚本按
+ * catalog 钉版解析；两份 rolldown 的压缩产物不一致时，同一份源码在 freshness 用例里会被
+ * 误报为过期。dedupe 让两处都取包根的 rolldown，测试内的内存构建与磁盘产物回到同一版本。
  */
 export function definePackageConfig(options: PackageVitestOptions): PackageConfig {
   const { coverageInclude, coverage, test } = options;
@@ -291,7 +296,7 @@ export function definePackageConfig(options: PackageVitestOptions): PackageConfi
       alias: {
         "@jayyuen66/dsh-plugin-shared/client": CLIENT_NODE_ENTRY,
       },
-      dedupe: ["react", "react-dom"],
+      dedupe: ["react", "react-dom", "rolldown"],
     },
     test: {
       ...mergeTest(inheritUndefined(test)),

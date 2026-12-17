@@ -3,9 +3,9 @@
 // build-shared.mjs —— 四个构建脚本（build-host / build-config / build-client / build-clean）的公共
 // 入口判断，以及 build-host.mjs 与 build-config.mjs 的公共外部化规则。
 //
-// 为什么统一：asRecord / dependencyNames / packageNameOf / isExternal 这四段代码此前在两个构建脚本里
-// 各有一份**逐字节相同**的副本，而本包 README 的收录标准恰恰是「同一份样板在两处以上逐字相同地
-// 重复才收录进来」——自己给自己开了例外。两份各自漂移的代价已经显现：asRecord 的注释就不一样。
+// 为什么统一：asRecord / dependencyNames / external 规则此前在两个构建脚本里各有一份**逐字节相同**
+// 的副本，而本包 README 的收录标准恰恰是「同一份样板在两处以上逐字相同地重复才收录进来」——自己
+// 给自己开了例外。两份各自漂移的代价已经显现：asRecord 的注释就不一样。
 //
 // 外部化规则（与全部兄弟包同一条）：dependencies / peerDependencies 一律外部化，产物里保留只写
 // 包名的模块说明符。shared 曾是**唯一**没有 external 选项的 build-host.mjs，理由是「本机运行走源码不走
@@ -13,7 +13,9 @@
 // 源码可用。不外部化就把官方 truncateWithoutSplittingSurrogatePair 的函数体复制进 shared 的
 // chunk，于是同一进程里官方截断实现有两份身份（宿主一份 + shared dist 一份），而 shared 自己还要
 // 为它的行为负责。判断按「包名段」而不是枚举名字：external 的字符串项是精确匹配，子路径说明符
-// （如 vitest/config）会被漏掉。
+// （如 vitest/config）会被漏掉。下发给 rolldown 的是正则数组而不是判定函数：官方 external 文档
+// 写明函数形态每个模块都要回调一次 JS，开销显著；正则数组在 Rust 侧一次遍历即可，语义与按包名段
+// 判定一致（沿用 lib/build-artifacts.ts 的 packageNameOf 与 externalPatternOf，不另写一份）。
 //
 // 入口判断用 `import.meta.main`（Node 22.18 / 24.2 起）：它由宿主按真实入口计算，`node -e` 里
 // import 一个脚本、符号链接调用、`/tmp` → `/private/tmp` 这些形态都由它覆盖。旧注释曾以
@@ -30,6 +32,7 @@
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { externalPatternOf, packageNameOf } from "./lib/build-artifacts.ts";
 
 /** 包说明符里不允许出现的空白（换行、制表符、空格都算）。 */
 const ANY_WHITESPACE = /\s/u;
@@ -153,26 +156,13 @@ export function isMainModule(meta) {
 }
 
 /**
- * 说明符的包名段：`@scope/pkg/sub` → `@scope/pkg`，`pkg/sub` → `pkg`。
- * @param {string} id
- * @returns {string}
- */
-function packageNameOf(id) {
-  const segments = id.split("/");
-  if (id.startsWith("@")) {
-    return segments.slice(0, 2).join("/");
-  }
-  return segments[0] ?? id;
-}
-
-/**
- * 造一个 rolldown 的 external 判定函数：读包根 package.json 的 dependencies + peerDependencies，
- * 按包名段匹配；`extraNames` 供调用方补上本脚本特有的那一批（同样按包名段归一）。
+ * 读包根 package.json 的 dependencies + peerDependencies，生成 rolldown 的 external 正则数组；
+ * `extraNames` 供调用方补上本脚本特有的那一批（同样按包名段归一）。
  * @param {string} root 包根（通常传 import.meta.dirname）
  * @param {readonly string[]} [extraNames] 额外外部化的包说明符
- * @returns {Promise<(id: string) => boolean>}
+ * @returns {Promise<RegExp[]>}
  */
-export async function createIsExternal(root, extraNames = []) {
+export async function createExternalPatterns(root, extraNames = []) {
   // extraNames 先校验再读清单：它完全由调用方控制，错了应立刻指名，不必等文件读完。
   const extraSegments = extraNames.map((name) => {
     assertPackageSpecifier(name);
@@ -195,5 +185,5 @@ export async function createIsExternal(root, extraNames = []) {
     ...dependencyNames(pkgJson, "peerDependencies"),
     ...extraSegments,
   ]);
-  return (id) => externalNames.has(packageNameOf(id));
+  return Array.from(externalNames, (name) => externalPatternOf(name));
 }

@@ -65,7 +65,7 @@ describe("definePackageConfig 的合并行为", () => {
     expect(testBlock?.include).toStrictEqual(["test/**/*.{test,spec}.{ts,tsx,mts,cts}"]);
   });
 
-  it("客户端行指向发布产物，react 族靠 dedupe 而不是 cwd 绝对路径，shared 内联进 Vite", () => {
+  it("客户端行指向发布产物，react 族与 rolldown 靠 dedupe 而不是 cwd 绝对路径，shared 内联进 Vite", () => {
     const config = definePackageConfig({ coverageInclude: SHARED_INCLUDE });
     // 映射目标必须是 exports 里的包内说明符：发布包的 files 只有 dist，源码路径在
     // registry 安装态不存在，指过去会让消费仓的测试装载期就找不到模块。
@@ -79,7 +79,10 @@ describe("definePackageConfig 的合并行为", () => {
     expect((alias as Record<string, string>)["@jayyuen66/dsh-plugin-shared/client"]).toMatch(
       /[\\/]dist[\\/]client-entry\.js$/u,
     );
-    expect(config.resolve?.dedupe).toStrictEqual(["react", "react-dom"]);
+    // `rolldown` 必须进 dedupe：Vite 8.4.4 声明 rolldown ~1.5.0，测试里的内存构建经 Vite
+    // 解析可能拿到它的嵌套副本，与构建脚本按 catalog 钉版产出的字节不同，freshness 用例会把
+    // 同一份源码误报成过期。dedupe 把它钉到包根依赖的那一份。
+    expect(config.resolve?.dedupe).toStrictEqual(["react", "react-dom", "rolldown"]);
 
     const inline = config.test?.server?.deps?.inline;
     if (!Array.isArray(inline)) {

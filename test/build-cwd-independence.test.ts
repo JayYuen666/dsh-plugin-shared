@@ -89,13 +89,15 @@ describe("构建产物与 process.cwd 无关", () => {
       const fromOutside = await buildFrom(root, path.dirname(root));
       const fromPackage = await buildFrom(root, root);
       // 这条相等判据本身**抓不到 cwd 回归**：缺省档是 compress-only，rolldown 会把模块横幅
-      // 整段剥掉（实测缺省档产物只有 62 字节、一个注释都不剩），cwd 唯一的可观察投影就此消失，
-      // 于是「不固定 cwd」与「固定 cwd」产出逐字节相同。真正的回归检测在下面那两条正面判据上；
-      // 相等这一条保留，是因为它对**其它**回归（时间戳、随机 id、绝对路径）仍然有效。
+      // 整段剥掉（实测缺省档产物只剩生成横幅与一行常量导出、一个模块注释都不剩），cwd 唯一的
+      // 可观察投影就此消失，于是「不固定 cwd」与「固定 cwd」产出逐字节相同。真正的回归检测在下面
+      // 那两条正面判据上；相等这一条保留，是因为它对**其它**回归（时间戳、随机 id、绝对路径）仍然有效。
       assert.equal(fromOutside, fromPackage);
       // 正面判据一：产物非空且含被测代码。没有它，「两次都产出空串」也能让上面那条相等判据通过。
+      // rolldown 1.5.1 起缺省压缩会内联单次调用的 bump，`function bump` 不再出现在产物里，
+      // 判据落在计算结果的常量折叠与导出面上。
       assert.match(fromOutside, /export\s*\{\s*value\s*\}/u, fromOutside.slice(0, 400));
-      assert.match(fromOutside, /function\s+bump/u, fromOutside.slice(0, 400));
+      assert.match(fromOutside, /\bvalue\s*=\s*2\b/u, fromOutside.slice(0, 400));
       // 正面判据二：缺省档里不许出现任何形态的路径文本——绝对包根与**相对**的 `// lib/a.ts`
       // 横幅都算。这条是 cwd 面的守门人：哪天有人让模块横幅在压缩后活下来（或把它改成非注释
       // 形态），相对路径就会随之出现，而那时的产物是否还 cwd 无关，就得重新论证；它在这里先变红。

@@ -630,12 +630,14 @@ export const DEFAULT_MINIFY: MinifyTuning = { compress: true, mangle: false };
  * 这一档会不会把产物送进 rolldown 的 minify 通道（也就是「`minify` 键下不下发」）。
  *
  * 唯一的消费者是注释档位：本函数为 true 时下发 legal-only，为 false 时省略 `comments` 键。
- * 判据必须是**键在不在**，而不是 `compress` 取什么值——实测（rolldown 1.5.0，esm 输出，同一份
- * 带普通块注释、法律注释（`legal` 那一档）与 `@__PURE__` 标注的源码）：只要 generate 收到 `minify`
- * 键，普通块注释与 jsdoc 就降到 legal-only 了，`{compress:false}`、`{compress:true,mangle:false}`、
- * `{}` 空对象三种形态都只留法律注释与 `@__PURE__` 标注（`{}` 与 `{compress:false}` 逐字节相同，
- * `{compress:true,mangle:false}` 因启用压缩而不同）；只有省掉 `minify` 键（`false` 在
- * {@link minifyOptionOf} 里就落成省略）才整份保留注释。所以「`compress:false` 就
+ * 判据必须是**键在不在**，而不是 `compress` 取什么值——实测（rolldown 1.5.1，esm 输出，同一份
+ * 带普通块注释、法律注释（`legal` 那一档）、jsdoc 与 `@__PURE__` 标注的源码）：省掉 `minify` 键时
+ * 保留法律注释、jsdoc 与 `@__PURE__` 标注（普通块注释与行注释不保留）；只要 generate 收到 `minify`
+ * 键，jsdoc 就降到 legal-only（`{compress:false}`、`{compress:true,mangle:false}`、`{}` 空对象
+ * 三种形态都如此），annotation 档按 `options.comments.annotation` 保留，但压缩开启时被标注意图
+ * 消掉的调用连注释一起消失（1.5.1 实测 `{compress:false}` 与 `{}` 不再逐字节相同，
+ * `{compress:true,mangle:false}` 也因启用压缩而不同）；只有省掉 `minify` 键（`false` 在
+ * {@link minifyOptionOf} 里就落成省略）才回到 rolldown 的缺省注释档位。所以「`compress:false` 就
  * 等于不压缩、注释不必降档」是错读：那条路上 `comments` 下不下发都一样，而读这段代码的人会以为
  * 存在一条「保留全部注释」的分支。
  *

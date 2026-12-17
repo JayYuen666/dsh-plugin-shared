@@ -6,7 +6,8 @@
 // 查不出「名单里有、标题里没有」）。
 //
 // 判据独立取得，不从名单反推：解析范围与基线 `CASE_FILE_PATTERNS` / `SPEC_FILE_PATTERNS` 同形状
-// （`*.test.ts(x)` 与 `test/`、`__tests__/` 下的 `*.spec.ts`），标题只认字面量实参，模板串以
+// （`*.test.ts(x)`、`*.test-d.ts(x)` 与 `test/`、`__tests__/` 下的 `*.spec.ts`、`*.spec-d.ts`），
+// 标题只认字面量实参，模板串以
 // `${` 起头的视为小写起步、不进比对。名单本身从 `oxlint.config.ts` 的真实配置项读，不解析源码文本。
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -18,7 +19,8 @@ const pkgDir = path.join(import.meta.dirname, "..");
 const SKIP_DIRS = new Set(["node_modules", "coverage", "dist", ".git"]);
 
 /** 用例文件的形状（与基线 CASE_FILE_PATTERNS / SPEC_FILE_PATTERNS 同口径）。 */
-const CASE_FILE = /(?:^|\/)[^/]*\.test\.tsx?$|(?:^|\/)(?:test|__tests__)\/[^/]*\.spec\.ts$/u;
+const CASE_FILE =
+  /(?:^|\/)[^/]*\.test(?:-d)?\.tsx?$|(?:^|\/)(?:test|__tests__)\/[^/]*\.spec(?:-d)?\.ts$/u;
 
 /** 基线只收裸标识符；带点、带通配、带空格的条目会在 definePluginConfig 里直接抛错。 */
 const BARE_IDENTIFIER = /^[A-Za-z_$][\w$]*$/u;

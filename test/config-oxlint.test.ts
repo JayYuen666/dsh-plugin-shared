@@ -83,6 +83,20 @@ function ignoresOf(setting: unknown): string[] | undefined {
 const LOCK_FILE = "lib/lock.ts";
 const WRITE_API = "writeFileSync";
 
+/** 用例文件与 spec 文件的期望模式：独立写死，两处断言共用这组字面量，不从配置读。 */
+const CASE_PATTERN_EXPECTATIONS = [
+  "**/*.test.ts",
+  "**/*.test.tsx",
+  "**/*.test-d.ts",
+  "**/*.test-d.tsx",
+];
+const SPEC_PATTERN_EXPECTATIONS = [
+  "**/__tests__/**/*.spec.ts",
+  "**/test/**/*.spec.ts",
+  "**/__tests__/**/*.spec-d.ts",
+  "**/test/**/*.spec-d.ts",
+];
+
 const KINDS: OffReason[] = [
   "与官方形态冲突",
   "与已启用规则互斥",
@@ -763,11 +777,18 @@ describe("js plugin 规则表与插件实际规则集一致（上游改名/删�
     // 结构规则里，又背着生产代码的这条要求，两边都没覆盖它。期望值独立写死，不从
     // TEST_OVERRIDES.files 抄——两处一起改才可能一起错。
     expect([...TEST_OVERRIDES.files]).toStrictEqual([
-      "**/*.test.ts",
-      "**/*.test.tsx",
+      ...CASE_PATTERN_EXPECTATIONS,
       "**/test/**",
       "**/__tests__/**",
     ]);
     expect(PROD_OVERRIDES.excludeFiles).toStrictEqual([...TEST_OVERRIDES.files]);
+  });
+
+  it("类型测试命名进入用例文件 override（oxlint 1.98 起测试文件识别含 test-d 与 spec-d）", () => {
+    // 期望值独立写死：用例命名收 `.test-d.ts(x)`，spec 命名仍限目录约定并收 `.spec-d.ts`。
+    expect(TEST_FILE_OVERRIDES.files).toStrictEqual([
+      ...CASE_PATTERN_EXPECTATIONS,
+      ...SPEC_PATTERN_EXPECTATIONS,
+    ]);
   });
 });

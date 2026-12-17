@@ -385,7 +385,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "PTC 包的 peer 窗口应与宿主族同一条",
-    ).toBe("^0.3.0-rc.2");
+    ).toBe("^0.3.0-rc.3");
     expect(
       manifest.peerDependenciesMeta?.["@deepseek-ai/dsh-tool-registry-ptc"]?.optional,
       "PTC 包不是所有 ./tool 消费方都需要的，peer 必须 optional",
@@ -393,7 +393,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.devDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "dev 线必须精确锁定 shared 自己编译用的那一版",
-    ).toBe("0.3.0-rc.2");
+    ).toBe("0.3.0-rc.3");
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-executor-ptc"],
       "旧 PTC 包名不得残留：alpha.3 起 registry 不再发布它",
@@ -491,7 +491,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const { manifest } = await readSurface();
 
     expect(manifest.peerDependencies?.["@deepseek-ai/cordis"], "cordis 的 peer 范围丢了窗口").toBe(
-      "^4.2.0",
+      "^4.2.1",
     );
     // dev 线要的是**精确**：范围操作符会让构建与测试对着一个会漂移的副本跑，而 peer 那一条
     // 承载的是对外声明的窗口，两者不是一个东西。宿主线发正式版后这一位不再带预发布尾巴。

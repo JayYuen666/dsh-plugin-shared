@@ -10,8 +10,8 @@ export interface ImportMetaLike {
 /** 调用方 `import.meta` 是否为直接入口；原生值优先，缺失时回退到 argv/realpath 比较。 */
 export function isMainModule(meta: ImportMetaLike): boolean;
 
-/** 造 rolldown external 判定函数：dependencies + peerDependencies + extraNames 的包名段。 */
-export function createIsExternal(
+/** 生成 rolldown external 正则数组：dependencies + peerDependencies + extraNames 的包名段。 */
+export function createExternalPatterns(
   root: string,
   extraNames?: readonly string[],
-): Promise<(id: string) => boolean>;
+): Promise<RegExp[]>;

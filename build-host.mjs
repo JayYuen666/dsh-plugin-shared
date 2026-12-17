@@ -14,7 +14,7 @@ import { mkdir, readdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { rolldown } from "rolldown";
 import { parseAst } from "rolldown/parseAst";
-import { createIsExternal, isMainModule } from "./build-shared.mjs";
+import { createExternalPatterns, isMainModule } from "./build-shared.mjs";
 
 const root = import.meta.dirname;
 const outDir = path.join(root, "dist");
@@ -327,14 +327,14 @@ function toolMapOf(code, chunkExports, availableByModule) {
  * @param {readonly string[]} inputEntries 入口源码清单
  * @param {string} entryFileNames 产物名模板（构建编排组带 `build/` 前缀落子目录）
  * @param {string} chunkFileNames 共享 chunk 名模板
- * @param {(id: string) => boolean} isExternal 外部化判据（每个入口组共用一份）
+ * @param {readonly RegExp[]} externalPatterns 外部化正则数组（每个入口组共用一份）
  * @returns {Promise<{ artifacts: [string, string][], entryFiles: Set<string>, exportsByFile: Map<string, readonly string[]> }>}
  */
-async function bundleGroup(inputEntries, entryFileNames, chunkFileNames, isExternal) {
+async function bundleGroup(inputEntries, entryFileNames, chunkFileNames, externalPatterns) {
   const bundle = await rolldown({
     input: inputEntries.map((entry) => path.join(root, entry)),
     platform: "node",
-    external: isExternal,
+    external: externalPatterns,
     // 模块横幅的路径基准是 rolldown 的 `cwd`（缺省才是 process.cwd()）。固定成包根，
     // 同一份源码在任何调用方 cwd 下都产出同一串字节；不再需要文本后处理。
     cwd: root,
@@ -404,8 +404,8 @@ async function bundleGroup(inputEntries, entryFileNames, chunkFileNames, isExter
 export async function buildHost() {
   // 清单读取放在 buildHost 里而不是模块顶层：导入 `facets` 的测试不该为了拿一份清单就
   // 在 import 期失败；同进程第二次构建也能看到 package.json 的新内容（外部化规则随之更新）。
-  const isExternal = await createIsExternal(root);
-  const rootGroup = await bundleGroup(entries, "[name].js", "[name]-[hash].js", isExternal);
+  const externalPatterns = await createExternalPatterns(root);
+  const rootGroup = await bundleGroup(entries, "[name].js", "[name]-[hash].js", externalPatterns);
   // 门禁引擎只给 `./tool/gates` 子路径：它引 node:fs / node:child_process，
   // 并进根 barrel 或客户端 bundle 会把宿主运行期拖进这些 node-only 依赖；
   // 产物落 dist/tool/ 也不进 test/dist-size 的运行期预算（那道预算只量 dist 一层）。
@@ -413,13 +413,13 @@ export async function buildHost() {
     ["lib/gates.ts"],
     "tool/[name].js",
     "tool/[name]-[hash].js",
-    isExternal,
+    externalPatterns,
   );
   const buildGroup = await bundleGroup(
     buildFacets.map((facet) => `lib/${facet}.ts`),
     "build/[name].js",
     "build/[name]-[hash].js",
-    isExternal,
+    externalPatterns,
   );
   const files = [...rootGroup.artifacts, ...gatesGroup.artifacts, ...buildGroup.artifacts];
 

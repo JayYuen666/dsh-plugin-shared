@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { createIsExternal, isMainModule } from "../build-shared.mjs";
+import { createExternalPatterns, isMainModule } from "../build-shared.mjs";
 
 const originalArgv = [...process.argv];
 const roots: string[] = [];
@@ -36,6 +36,11 @@ const VALID_MANIFEST = JSON.stringify({
   dependencies: { "@scope/pkg": "^1.0.0", plain: "^2.0.0" },
   peerDependencies: { "@scope/peer": "^3.0.0" },
 });
+
+/** 按 rolldown 的数组规则求值：任一条正则命中即视为 external。 */
+function matchesExternal(patterns: readonly RegExp[], id: string): boolean {
+  return patterns.some((pattern) => pattern.test(id));
+}
 
 describe("build-shared", () => {
   afterEach(() => {
@@ -96,27 +101,32 @@ describe("build-shared", () => {
     });
   });
 
-  describe("createIsExternal", () => {
-    it("按包名段外部化 dependencies 与 peerDependencies", async () => {
-      const isExternal = await createIsExternal(await makeRoot(VALID_MANIFEST));
+  describe("createExternalPatterns", () => {
+    it("返回按包名段外部化 dependencies 与 peerDependencies 的正则数组", async () => {
+      const patterns = await createExternalPatterns(await makeRoot(VALID_MANIFEST));
 
-      expect(isExternal("@scope/pkg/sub")).toBe(true);
-      expect(isExternal("plain/anything")).toBe(true);
-      expect(isExternal("@scope/peer")).toBe(true);
-      expect(isExternal("other")).toBe(false);
+      expect(patterns.length).toBeGreaterThan(0);
+      expect(patterns.every((pattern) => pattern instanceof RegExp)).toBe(true);
+      expect(matchesExternal(patterns, "@scope/pkg/sub")).toBe(true);
+      expect(matchesExternal(patterns, "plain/anything")).toBe(true);
+      expect(matchesExternal(patterns, "@scope/peer")).toBe(true);
+      expect(matchesExternal(patterns, "other")).toBe(false);
+      expect(matchesExternal(patterns, "plain-other")).toBe(false);
+      expect(matchesExternal(patterns, "@scope/pkg-other")).toBe(false);
     });
 
     it("extraNames 归一到包名段：整包与子路径都命中", async () => {
-      const isExternal = await createIsExternal(await makeRoot(VALID_MANIFEST), [
+      const patterns = await createExternalPatterns(await makeRoot(VALID_MANIFEST), [
         "react-dom",
         "vitest/config",
         "@scope/extra/sub",
       ]);
 
-      expect(isExternal("react-dom/client")).toBe(true);
-      expect(isExternal("vitest")).toBe(true);
-      expect(isExternal("vitest/config")).toBe(true);
-      expect(isExternal("@scope/extra/anything")).toBe(true);
+      expect(matchesExternal(patterns, "react-dom/client")).toBe(true);
+      expect(matchesExternal(patterns, "vitest")).toBe(true);
+      expect(matchesExternal(patterns, "vitest/config")).toBe(true);
+      expect(matchesExternal(patterns, "@scope/extra/anything")).toBe(true);
+      expect(matchesExternal(patterns, "vitest-other")).toBe(false);
     });
 
     it.each([
@@ -135,15 +145,17 @@ describe("build-shared", () => {
       ],
       ["空包名", JSON.stringify({ dependencies: { "": "1.0.0" } }), /空包名/u],
     ])("清单异常直接拒绝：%s", async (_label, manifest, pattern) => {
-      await expect(createIsExternal(await makeRoot(manifest))).rejects.toThrow(pattern);
+      await expect(createExternalPatterns(await makeRoot(manifest))).rejects.toThrow(pattern);
     });
 
     it("清单读不到时错误里带文件路径", async () => {
-      await expect(createIsExternal(await makeDir())).rejects.toThrow(/读不出 .*package\.json/u);
+      await expect(createExternalPatterns(await makeDir())).rejects.toThrow(
+        /读不出 .*package\.json/u,
+      );
     });
 
     it("清单不是合法 JSON 时错误里带文件路径", async () => {
-      await expect(createIsExternal(await makeRoot("{not json"))).rejects.toThrow(
+      await expect(createExternalPatterns(await makeRoot("{not json"))).rejects.toThrow(
         /读不出 .*package\.json/u,
       );
     });
@@ -158,7 +170,7 @@ describe("build-shared", () => {
       "@scope",
       "pkg@1.0.0",
     ])("extraNames 非法说明符直接拒绝：%s", async (name) => {
-      await expect(createIsExternal(await makeRoot(VALID_MANIFEST), [name])).rejects.toThrow(
+      await expect(createExternalPatterns(await makeRoot(VALID_MANIFEST), [name])).rejects.toThrow(
         /包说明符/u,
       );
     });
@@ -166,7 +178,7 @@ describe("build-shared", () => {
     it("extraNames 非字符串也拒绝", async () => {
       await expect(
         // type-escape: 负向用例故意构造不符合静态类型的运行期输入，验证门禁/运行期如实拒绝而不是被类型擦除骗过
-        createIsExternal(await makeRoot(VALID_MANIFEST), [42 as unknown as string]),
+        createExternalPatterns(await makeRoot(VALID_MANIFEST), [42 as unknown as string]),
       ).rejects.toThrow(/包说明符/u);
     });
   });

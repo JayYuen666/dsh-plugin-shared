@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /// <reference types="node" />
-// 构建 dist/config/*.js：把两份**配置模块**（oxlint.base.ts / vitest.base.ts）打成 ESM。
+// 构建 dist/config/*.js：把三份**配置模块**（oxlint.base.ts / vitest.base.ts / oxfmt.base.ts）打成 ESM。
 // 为什么需要这一步：消费包的 `oxlint.config.ts` / `vitest.config.ts` 按子路径
 // `@jayyuen66/dsh-plugin-shared/config/...` 取用它们，而发布件位于 node_modules 里 ——
 // Node 对 node_modules 下的 .ts 直接抛 ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING（实测：
 // 消费包 `pnpm lint` 就断在这里）。lib 那批模块早有 dist 产物，配置产物是唯一漏掉的一块。
-// 说明符保持不变（./config/oxlint、./config/vitest.base），只把发布态的指向从 .ts 换成 dist 产物，
+// 说明符保持不变（./config/oxlint、./config/vitest.base、./config/oxfmt），只把发布态的指向从 .ts 换成 dist 产物，
 // 与 lib 模块「开发态 .ts / 发布态 dist .js」同一套形态。
 // external 判定与 build-host.mjs 同源（dependencies + peerDependencies 的包名段一律外部化），
 // 再加 FACET_PEERS：配置代码用的是各消费包自己的工具链，本包不替它们决定版本。这些工具链不进
@@ -15,7 +15,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { rolldown } from "rolldown";
-import { createIsExternal, isMainModule } from "./build-shared.mjs";
+import { createExternalPatterns, isMainModule } from "./build-shared.mjs";
 
 const root = import.meta.dirname;
 const outDir = path.join(root, "dist", "config");
@@ -26,6 +26,7 @@ const outDir = path.join(root, "dist", "config");
  * peer，而 oxlint 的 peerOptional vite-plus 把 vitest 锁在 5.0.1，与 vitest 的 >=5.0.2 无交集。
  */
 const FACET_PEERS = [
+  "oxfmt",
   "oxlint",
   "vitest",
   "eslint-plugin-sonarjs",
@@ -36,10 +37,10 @@ const FACET_PEERS = [
 
 // 机械代码与外部化规则在 build-shared.mjs（此前这里与 build-host.mjs 各有一份逐字副本）；
 // 本脚本特有的只有上面那张 FACET_PEERS，作为 extraNames 传进去。
-const isExternal = await createIsExternal(root, FACET_PEERS);
+const externalPatterns = await createExternalPatterns(root, FACET_PEERS);
 
-/** 两份配置模块（消费方按 ./config/oxlint 与 ./config/vitest.base 取）。 */
-const configFacets = ["oxlint.base", "vitest.base"];
+/** 三份配置模块（消费方按 ./config/oxlint、./config/vitest.base 与 ./config/oxfmt 取）。 */
+const configFacets = ["oxlint.base", "vitest.base", "oxfmt.base"];
 
 /**
  * 打出配置模块，返回「写到磁盘绝对路径 → 文件文本」。
@@ -52,7 +53,7 @@ export async function buildConfig() {
   const bundle = await rolldown({
     input: configFacets.map((facet) => path.join(root, "config", `${facet}.ts`)),
     platform: "node",
-    external: isExternal,
+    external: externalPatterns,
     // 与 build-host.mjs 同源：横幅路径按 rolldown 的 `cwd` 算，固定包根才与调用方 cwd 无关。
     cwd: root,
     resolve: { extensions: [".ts", ".mjs", ".js"] },
@@ -78,8 +79,8 @@ export async function buildConfig() {
   if (chunks.length === 0) {
     throw new Error("rolldown generate returned no chunk output");
   }
-  // 逐个模块校验入口 chunk 都在：只判 `chunks.length === 0` 时，两个入口里少一个也会照常
-  // 「构建成功」，而消费方按 ./config/oxlint 或 ./config/vitest.base 取用时才拿到
+  // 逐个模块校验入口 chunk 都在：只判 `chunks.length === 0` 时，任一入口缺失也会照常
+  // 「构建成功」，而消费方按 ./config/oxlint、./config/vitest.base 或 ./config/oxfmt 取用时才拿到
   // ERR_MODULE_NOT_FOUND——一条构建期的可判事实被推迟到消费方的运行期。
   for (const facet of configFacets) {
     const present = chunks.some((chunk) => path.basename(chunk.fileName) === `${facet}.js`);

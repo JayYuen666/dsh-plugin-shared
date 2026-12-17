@@ -2,6 +2,20 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.6
+
+### 宿主线与共享工具链对齐
+
+本版把宿主线从 `0.3.0-rc.2` 抬到 `0.3.0-rc.3`，并补齐 oxc、vitest 与 fast-check 的工具链对齐；运行期公开导出面除新增 `./config/oxfmt` 外保持不变。
+
+#### Changed
+
+- **宿主契约钉版前移到 `0.3.0-rc.3`。** `engines.dsh`、全部 `@deepseek-ai/dsh-*` peer 与精确开发钉版统一到 `0.3.0-rc.3`，`@deepseek-ai/cordis` 到 `4.2.1`（peer `^4.2.1`），`@deepseek-ai/dsh-fs-patch` 到 `0.3.0-rc.3`；Node 地板保持 `>=24.22.3`。
+- **新增共享 `oxfmt` 配置基线。** 导出 `./config/oxfmt`（`definePackageOxfmtConfig`、`DEFAULT_IGNORE_PATTERNS`、`PackageOxfmtOptions`），统一显式 `endOfLine: "lf"` 与默认 `**/*.md` / `**/*.jsonc` 忽略表，各包只保留差异项；`build-config.mjs` 同步产出 `config/oxfmt.base` 并纳入 `verify:link` 新鲜度判据。
+- **工具链依赖升级。** 根 catalog 的 `vite` 到 `8.4.4`，各仓开发依赖 `fast-check` 到 `5.0.0`；`oxlint` `1.98.0`、`oxfmt` `0.83.0`、`vitest` `5.1.2` 维持 registry 最新。fast-check 5 的属性测试全部改为具名导入、`property` 与异步 `await fc.assert`。
+- **清退已弃用 API 用法。** 会话观察读取迁移到官方 `observation.data.readEvents()`（涉及 lesson-loop、quality-gate、session-rescue、sentinel），scrapling 的低层 MCP `Server` 与 transport DNS 重绑定弃用选项改为 `McpServer` 加本地 `requestAllowed` 头校验；不再新增弃用字段使用点。
+- **同步生成物与门禁基线。** 11 个仓的 `pnpm-workspace.yaml`、`pnpm-lock.yaml` 与 `.gates/baseline.json` 摘要随根真源同步重算；共享 `oxfmt` 基线与 vitest/Vite 说明文档、测试同步更新。
+
 ## 0.3.5
 
 ### rc.2 host adaptation
