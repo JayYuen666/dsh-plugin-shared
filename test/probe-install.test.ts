@@ -3,7 +3,7 @@
 // 的诊断。
 // 平台/运行时门控在配置层：Windows 的 spawnSync 不经 shell 解析不到 sh 脚本，所以
 // vitest.config.ts 在 win32 上把本文件与 test/platform/posix/** 一起排除出收集面；探针自身
-// 拒绝 Node <24.22.3，低于该线的运行时也由配置整份移出收集面。
+// 拒绝不在 Node 支持范围 ^24.22.3 || >=26.13.1 内的运行时，这类运行时也由配置整份移出收集面。
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";

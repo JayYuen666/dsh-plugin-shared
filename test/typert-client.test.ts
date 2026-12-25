@@ -4,7 +4,12 @@
 // 只钉骨架本体的守卫判据。parseOrThrow 的 zod 出口由各仓自持：这里用假 schema 固定
 // describe 注入与 TypeError 语义，不引 zod。
 import { describe, expect, it } from "vitest";
-import { isRemoteMounter, parseOrThrow, remoteMounterOf } from "../lib/typert-client.ts";
+import {
+  isRemoteMounter,
+  parseOrThrow,
+  remoteMounterOf,
+  remoteServiceKey,
+} from "../lib/typert-client.ts";
 import type { RemoteMounter } from "../lib/typert-client.ts";
 
 // 注入的 describe 提到模块级成为具名函数：`promise/prefer-await-to-callbacks` 针对的是
@@ -106,5 +111,14 @@ describe("parseOrThrow", () => {
     expect(parseOrThrow(schema, 42, () => "unused")).toBe(42);
     expect(() => parseOrThrow(schema, "x", describeError)).toThrow(TypeError);
     expect(() => parseOrThrow(schema, "x", describeError)).toThrow("bad");
+  });
+});
+
+describe("remoteServiceKey", () => {
+  it("命名空间拼成 remote:<namespace> 冒号键，不出现点号", () => {
+    expect(remoteServiceKey("ocrReview")).toBe("remote:ocrReview");
+    expect(remoteServiceKey("zvecGrepRebuild")).toBe("remote:zvecGrepRebuild");
+    expect(remoteServiceKey("a.b")).toBe("remote:a.b");
+    expect(remoteServiceKey("")).toBe("remote:");
   });
 });

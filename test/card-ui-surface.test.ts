@@ -54,6 +54,7 @@ const NOT_FROM_CARD_UI = new Set([
   "parseOrThrow",
   "raceTimeout",
   "remoteMounterOf",
+  "remoteServiceKey",
   "withDraftField",
 ]);
 

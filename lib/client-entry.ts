@@ -86,7 +86,7 @@ export type { NumberBounds, NumberBoundsFallback, NumberBoundsSchema } from "./c
 export { errorText } from "./errors.ts";
 export { raceTimeout } from "./with-timeout.ts";
 export { clampInt } from "./number.ts";
-export { parseOrThrow, remoteMounterOf } from "./typert-client.ts";
+export { parseOrThrow, remoteMounterOf, remoteServiceKey } from "./typert-client.ts";
 export type {
   RemoteHost,
   RemoteMounter,

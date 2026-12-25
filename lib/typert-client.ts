@@ -115,3 +115,16 @@ export function parseOrThrow<Value, ErrorType>(
   }
   return parsed.data;
 }
+
+/**
+ * 客户端读取 Typert 命名空间服务用的 Cordis 服务键。
+ *
+ * 宿主网关按 `remoteServiceKey(namespace)` 暴露挂载后的命名空间服务；分隔符自 dsh
+ * 0.4.0-alpha.1 起为冒号（升级指南 `cordis-associate-colon`），旧点号键 `remote.<namespace>`
+ * 将在下一个破坏性版本移除。服务端注册名仍是裸命名空间，这个键只在客户端 `$mount` 之后使用。
+ * @param namespace - 插件的 Typert 命名空间
+ * @returns `remote:<namespace>` 形式的服务键
+ */
+export function remoteServiceKey(namespace: string): string {
+  return `remote:${namespace}`;
+}

@@ -7,13 +7,16 @@ import { COVERAGE_EXCLUDES, definePackageConfig } from "./config/vitest.base.ts"
 /**
  * 平台/运行时门控只在配置层表达：请求被测脚本的子进程用 sh 假体（PATH 注入的假 npm、假 tsc），
  * 而 Windows 的 spawnSync 不经 shell 解析不到 sh 脚本——那组用例在 win32 上收集进来就只会红；
- * 探针自身拒绝 Node <24.22.3；低于该线的运行时若不排除，每条用例都会红。源码里不再写
+ * 探针自身拒绝 Node ^24.22.3 || >=26.13.1 之外的运行时；不在支持范围的运行时若不排除，每条用例都会红。源码里不再写
  * skipIf（仓内 silent-skip 门禁零容忍），所以排除落在这一层。
  */
 const POSIX_SUBPROCESS_SUITE = process.platform !== "win32";
 const NODE_SUPPORTS_PROBE = (() => {
   const [major = 0, minor = 0, patch = 0] = process.versions.node.split(".").map(Number);
-  return major > 24 || (major === 24 && (minor > 22 || (minor === 22 && patch >= 3)));
+  if (major === 24) {
+    return minor > 22 || (minor === 22 && patch >= 3);
+  }
+  return major >= 26 && (major > 26 || minor > 13 || (minor === 13 && patch >= 1));
 })();
 
 /** 需要整份移出收集面的文件：都是「前提不成立时收集进来就只会红」的那一类。 */
@@ -27,7 +30,7 @@ const excludedTestFiles: string[] = [
           // 符号链接需要管理员权限，目录里全是 POSIX 专属前提。
           "test/platform/posix/**",
         ]),
-    // 探针自身拒绝 Node <24.22.3；本机低于该线时整份不收集，不在源码里放宽版本下限。
+    // 探针自身拒绝 ^24.22.3 || >=26.13.1 之外的运行时；本机不在支持范围时整份不收集，不在源码里放宽版本范围。
     ...(NODE_SUPPORTS_PROBE ? [] : ["test/probe-install.test.ts"]),
   ]),
 ];

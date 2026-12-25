@@ -2,6 +2,25 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.8
+
+### 客户端远程服务键构造
+
+#### Added
+
+- **新增客户端远程服务键构造 `remoteServiceKey(namespace)`。** `./client` 导出该函数，返回 `remote:<namespace>`，收口各消费仓重复的模板串写法；分隔符自 dsh 0.4.0-alpha.1 起为冒号（升级指南 `cordis-associate-colon`），旧点号键将被移除。宿主服务注册名仍是裸命名空间，该键只在客户端 `$mount` 之后使用。消费仓声明下限需为 `^0.3.8`；发布顺序上须先发布本版，消费仓的单仓 CI 与 `verify:published` 才能解析到含该导出的 shared。
+
+#### Tests
+
+- 新增 `remoteServiceKey` 单元测试；`card-ui-surface` 的非 card-ui 导出白名单与 `dist-size` 的客户端 ESM 门面预算（2100→2200 B，当前构建实测 1899 B）随新导出同步。
+
+### 工具链与依赖升级
+
+#### Changed
+
+- **开发工具链与第三方依赖升到 registry 最新。** 根 catalog 的 `oxfmt` 0.83.0→0.84.0、`oxlint` 1.98.0→1.99.0、`oxlint-tsgolint` 7.0.2009→7.1.2000、`typescript` 7.0.2→7.1.2、`vite` 8.4.4→8.4.6、`rolldown` 1.5.1→1.6.0、`eslint-plugin-zod` 5.5.0→5.6.2、`markdownlint-cli2` 0.24.2→0.25.0；运行期 `markdown-it` 15.1.0→15.2.1，开发依赖 `fast-check` 5.0.0→5.0.1。本仓 overrides 的 `glob` 14.0.6→15.0.12、`katex` 0.18.2→0.19.1、`minimatch` 11.0.10→11.0.23、`ws` 8.23.0→8.23.4 同步；`@deepseek-ai/cordis` 家族与 `schemastery` 继续钉在宿主 0.4.0-alpha.1 对应的 `-alpha.3` 预发布线（registry `latest` 为较低的稳定版）。Node 与 pnpm 工具版本 Pin 升到 Node 26.15.1 / pnpm 12.30.1，CI Node 矩阵覆盖 24.22.3 与 26.15.1，`engines.node` 对齐宿主支持范围 `^24.22.3 || >=26.13.1`（24.x 线为 24.22.3 及以上，或 26.13.1 及以上）；`codeql-action` 锁版升到 v4.39.7。
+- **README 双语文档同步。** Node 与 dsh 徽章、支持范围说明、CI 节点矩阵与 PTC 消费方描述更新到当前宿主线与本工作区现状。
+
 ## 0.3.7
 
 ### 宿主线切到 dsh 0.4.0-alpha.1

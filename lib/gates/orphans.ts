@@ -155,7 +155,7 @@ export async function runOrphans(ctx: GateContext): Promise<GateResult> {
   }
   notes.push(
     `从 ${String(ctx.config.entries.length)} 个入口到达 ${String(reached.size)} 个文件`,
-    `分类：代码 ${String(counts["code"])}、声明 ${String(counts["declaration"])}、资产 ${String(counts["asset"])}`,
+    `分类：代码 ${String(counts.code)}、声明 ${String(counts.declaration)}、资产 ${String(counts.asset)}`,
   );
   // 照会只在确有夹具时出现：零夹具的仓，notes 与改动前逐字节相同。
   if (fixtures.length > 0) {

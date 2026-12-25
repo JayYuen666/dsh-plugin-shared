@@ -26,7 +26,8 @@ const GATES_BUDGET_BYTES = 220_000;
 const CLIENT_BUDGET_BYTES = 73_200;
 /** 宿主运行期不装载客户端 bundle：UMD 由模块图在浏览器侧按行提供，ESM 只是 Node 测试与类型声明的入口。 */
 const HOST_RUNTIME_EXCLUDE = new Set(["client.js", "client-entry.js"]);
-const CLIENT_ENTRY_BUDGET_BYTES = 2100;
+// 0.3.8 新增 remoteServiceKey 导出后当前构建实测 1899 B；预算给到 2200 B 覆盖该导出与后续小幅演进。
+const CLIENT_ENTRY_BUDGET_BYTES = 2200;
 
 // 配置面现在包含覆盖率运行标记 reporter（目标集 + 输入哈希 + 报告哈希）。
 // 它必须在 vitest 配置进程内可用，因此随 config bundle 发布；实测 41.0 KB，
