@@ -62,6 +62,8 @@ const BARREL_EXEMPT = new Set([
   "tool.ts",
   // `./tool` 的浏览器条件实现：只由 package.json 的 browser 条件取用。
   "tool-browser.ts",
+  // 远端工具 runner 值导入官方 HostUnavailableError，只走工具侧 barrel。
+  "exec-host.ts",
   // 码点截断的零依赖实现：由 text.ts 与 tool-browser.ts 共同取用，不是独立 API。
   "code-points.ts",
   // 单实例锁只给宿主侧 apply 用：进 barrel 会让每个消费方为它多一次导入。

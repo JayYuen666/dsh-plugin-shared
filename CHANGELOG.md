@@ -2,6 +2,21 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.7
+
+### 宿主线切到 dsh 0.4.0-alpha.1
+
+本版把宿主契约钉版从 `0.3.0-rc.3` 抬到 `0.4.0-alpha.1`，并在工具侧入口补充远端执行主机适配骨架。
+
+#### Added
+
+- **新增远端工具执行骨架。** `./tool` 导出 `exec-host`：`createExecHostToolRunner` 负责按 `execHosts` 服务实例定义一次远端函数、解析宿主目标并经 `HostUnavailableError` 报告服务缺席，`execHostRegistryOf`、`isExecHostRegistry` 与 `execHostResultOf` 提供结构守卫。调用参数透传必填的 `exec.signal`，并在提供时携带 `sandbox` 与 `awaitStop`；调用方从 `exec.host.cwd` 取相对路径基准。该模块仅从工具侧 barrel 导出，不进入根 barrel 或浏览器入口。
+
+#### Changed
+
+- **宿主契约钉版前移到 `0.4.0-alpha.1`。** `engines.dsh`、全部 `@deepseek-ai/dsh-*` peer 与精确开发钉版统一到 `0.4.0-alpha.1`，运行期依赖 `@deepseek-ai/dsh-fs-patch` 同版；`@deepseek-ai/cordis` 到 `4.2.2-alpha.3`（peer `^4.2.2-alpha.3`）；Node 地板保持 `>=24.22.3`。
+- **`pnpm-workspace.yaml` 随根真源重新投影。** 各仓生成物由根 catalog 与 overrides 同步，未手改生成文件。
+
 ## 0.3.6
 
 ### 宿主线与共享工具链对齐

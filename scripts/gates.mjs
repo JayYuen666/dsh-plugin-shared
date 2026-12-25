@@ -8,7 +8,7 @@ import {
   presetOxfmt,
   presetOxlint,
   presetShellcheck,
-  presetSvglint,
+  presetSvgValidate,
   presetTsc,
 } from "@jayyuen66/dsh-plugin-shared/tool/gates";
 
@@ -49,7 +49,7 @@ process.exitCode = await gatesCli({
   lintChecks: [
     presetOxlint(),
     presetMarkdownlint(markdownlintConfigPath()),
-    presetSvglint(),
+    presetSvgValidate(),
     ...(isWindows ? [] : [presetShellcheck()]),
   ],
   formatChecks: [presetOxfmt()],

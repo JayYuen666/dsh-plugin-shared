@@ -32,3 +32,4 @@ export * from "./skill.ts";
 export * from "./placeholder.ts";
 export * from "./session-projection.ts";
 export * from "./with-timeout.ts";
+export * from "./exec-host.ts";

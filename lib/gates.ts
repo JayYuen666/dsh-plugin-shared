@@ -63,6 +63,7 @@ export {
   presetRuffFormat,
   presetShellcheck,
   presetSvglint,
+  presetSvgValidate,
   presetToml,
   presetTsc,
 } from "./gates/presets.ts";

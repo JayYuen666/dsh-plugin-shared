@@ -428,15 +428,17 @@ jobs:
           # 清单不照抄：只取「产物 .d.ts 里引到 且 package.json 里声明过」的交集——未声明的引用
           # 因此装不进来，这道门原本要抓的"未声明依赖导致退化"照样有牙。宿主包与只作值导入的
           # dsh-output-retention 都不在这个交集里，所以探测脚本装出来的依赖树不因此变大。
-          # devDependencies 同算"声明过"：tool-events 的 PTC 真源 `dsh-tool-registry-ptc` 也写在
-          # 那里，peer 交集因此拿得到它；skipLibCheck=false 那档不会对 tool-events.d.ts 报 TS2307。
+          # devDependencies 只在没有依赖或 peer 声明时补位：tool-events 的 PTC 真源
+          # `dsh-tool-registry-ptc` 只写在 devDependencies，peer 交集因此仍拿得到它。同一包在
+          # peerDependencies 也有声明时取 peer 范围；消费者看到的是 peer 范围，取 devDependencies
+          # 的精确版本会把 npm 已解析到的同族新预发布版本改回旧版本，形成混版冲突。
           # 范围仍取声明处现量。
           # 清单不写成空格分隔：范围本身可能带空白（`^a||^b`），那样按空白切会把一枚说明符拆成多个参数。
           peers=$(node --input-type=module -e '
           import { readFileSync, readdirSync } from "node:fs";
           const ROOTDIR = "node_modules/@jayyuen66/dsh-plugin-shared";
           const pkg = JSON.parse(readFileSync(ROOTDIR + "/package.json", "utf8"));
-          const declared = { ...pkg.dependencies, ...pkg.peerDependencies, ...pkg.devDependencies };
+          const declared = { ...pkg.devDependencies, ...pkg.dependencies, ...pkg.peerDependencies };
           const specifiers = [];
           const walk = (dir) => {
             for (const entry of readdirSync(dir, { withFileTypes: true })) {

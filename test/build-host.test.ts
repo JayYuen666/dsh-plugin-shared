@@ -180,6 +180,8 @@ describe("shared buildHost()", () => {
       "tool",
       // `./tool` 的浏览器条件实现：package.json 的 browser 条件取它。
       "tool-browser",
+      // 远端工具 runner 骨架只走 ./tool，值导入官方 HostUnavailableError。
+      "exec-host",
       // 码点截断的零依赖实现：被 text.ts / tool-browser.ts 内联，不单独作为子路径。
       "code-points",
       // 门禁引擎只走 ./tool/gates，产物落 dist/tool/gates.js（不进 dist 一层的运行期预算）。

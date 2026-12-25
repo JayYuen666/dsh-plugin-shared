@@ -79,6 +79,9 @@ export const facets = [
 const entries = [
   "lib/tool.ts",
   "lib/tool-browser.ts",
+  // 远端工具 runner 骨架值导入官方 HostUnavailableError，只属于宿主/工具侧。
+  // 进根 barrel 会让只取根入口的消费方都解析 dsh-tools。
+  "lib/exec-host.ts",
   "lib/plugin.ts",
   "lib/client-entry.ts",
   ...facets.map((facet) => `lib/${facet}.ts`),

@@ -4,7 +4,7 @@
 // 十仓真正在用的那几个检查器固化成工厂函数——省得每个仓各写一份、抄错一个正则就让门禁静默变绿。
 // 每一条都亲自跑过正负样本（回执逐条记在 CHANGELOG 的取证段），被实测推翻过的写法都留在注释里：
 // oxlint 默认只给 warning，必须 --deny-warnings；oxfmt 的语法错误是退 2 且只给一段 `,-[path:line:col]`
-// 框；markdownlint 的逐条诊断走 stderr、`Finding:` 只是回显参数；svglint 遇到不存在的路径退 0（假绿）；
+// 框；markdownlint 的逐条诊断走 stderr、`Finding:` 只是回显参数；SVG 校验器遇到不存在的路径必须判红；
 // shellcheck-wasm 没有 bin 只能当库；ruff 空目录退 0；mypy 空目录退 2；tomllib 没有 CLI。
 
 import { fileURLToPath } from "node:url";
@@ -36,10 +36,41 @@ const MARKDOWNLINT_SCANNED = String.raw`Linting: (?<count>\d+) files?`;
  * 漏掉这一支会让整份回执抽不出诊断，把失败降级成无证据。
  */
 const MARKDOWNLINT_ERROR = String.raw`^(?<file>\S+\.md):(?<line>\d+)(?::\d+)? error (?<code>MD\d+)`;
-/** svglint 的 `✓ N valid files.`：只在没有坏文件时等于喂进去的个数。 */
-const SVGLINT_SCANNED = String.raw`\u2713 (?<count>\d+) valid files`;
-/** svglint 的坏文件行：`x <path>`，紧跟缩进的规则说明。 */
-const SVGLINT_ERROR = String.raw`^x (?<file>\S+\.svg)$`;
+/** SVG 校验器收尾的 `✓ N valid files.`：只在没有坏文件时等于喂进去的个数。 */
+const SVG_VALIDATE_SCANNED = String.raw`\u2713 (?<count>\d+) valid files`;
+/** SVG 校验器的坏文件行：`x <path>`，紧跟缩进的规则说明。 */
+const SVG_VALIDATE_ERROR = String.raw`^x (?<file>.+\.svg)$`;
+/**
+ * SVG 校验适配器。原 svglint 的默认规则已经只调用 fast-xml-parser，但它把 cheerio 全家装进
+ * 运行路径，导致 domutils 告警无法在不破坏 API 的前提下升级；这里直接复用同一个 XML 校验器。
+ */
+const SVG_VALIDATE_SCRIPT = [
+  String.raw`import { readFile } from "node:fs/promises";`,
+  String.raw`import { XMLValidator } from "fast-xml-parser";`,
+  String.raw`const files = process.argv.slice(1);`,
+  String.raw`let invalid = 0;`,
+  String.raw`for (const file of files) {`,
+  String.raw`  let source;`,
+  String.raw`  try {`,
+  String.raw`    source = await readFile(file, "utf8");`,
+  String.raw`  } catch (error) {`,
+  String.raw`    invalid += 1;`,
+  String.raw`    console.log("x " + file);`,
+  String.raw`    console.log("  x valid " + (error instanceof Error ? error.message : String(error)));`,
+  String.raw`    continue;`,
+  String.raw`  }`,
+  String.raw`  const result = XMLValidator.validate(source);`,
+  String.raw`  if (result !== true) {`,
+  String.raw`    invalid += 1;`,
+  String.raw`    console.log("x " + file);`,
+  String.raw`    console.log("  x valid " + result.err.msg + " (line " + result.err.line + ", col " + result.err.col + ")");`,
+  String.raw`  }`,
+  String.raw`}`,
+  String.raw`if (invalid === 0) console.log("\u2713 " + files.length + " valid files.");`,
+  String.raw`if (invalid > 0) process.exitCode = 1;`,
+].join("\n");
+/** SVG 校验脚本的固定参数前缀；靠 argv 直传，避免 Windows shell 拆坏多行脚本。 */
+const SVG_VALIDATE_ARGS = ["--input-type=module", "-e", SVG_VALIDATE_SCRIPT];
 /** shellcheck-wasm 适配脚本的输出：`<path>:line:col: SCxxxx 消息`。 */
 const SHELLCHECK_ERROR = String.raw`^(?<file>[^:]+):(?<line>\d+):\d+: SC\d+`;
 /** shellcheck-wasm 适配脚本收尾的 `scanned N files`。 */
@@ -264,36 +295,47 @@ export function presetMarkdownlint(configFile: string, options: PresetOptions = 
 }
 
 /**
- * svglint：SVG 面。路径不存在时打 `No files linted` 仍退 0（假绿），只能靠扫描数兜底。
+ * SVG 面校验：只判 XML 结构合法，依赖由调用仓提供。
  * @param options - 认领面覆盖项
  * @returns 检查器声明
  */
-export function presetSvglint(options: PresetOptions = {}): CheckSpec {
+export function presetSvgValidate(options: PresetOptions = {}): CheckSpec {
   return withExclude(
     {
-      name: "svglint",
-      command: "node_modules/.bin/svglint",
-      args: ["--ci"],
+      name: "svg-validate",
+      command: process.execPath,
+      args: SVG_VALIDATE_ARGS,
+      // `-e` 里是整段多行脚本，必须走 argv 直传（探针与正式面共用这一条）。
+      shell: false,
       scope: "files",
       extensions: [".svg"],
-      errorPattern: SVGLINT_ERROR,
-      scanned: SVGLINT_SCANNED,
+      errorPattern: SVG_VALIDATE_ERROR,
+      scanned: SVG_VALIDATE_SCANNED,
       probe: probePair(
         {
           files: { "bad.svg": '<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>\n' },
-          args: ["--ci", "{dir}/bad.svg"],
+          args: [...SVG_VALIDATE_ARGS, "{dir}/bad.svg"],
         },
         {
           files: {
             "good.svg":
               '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>\n',
           },
-          args: ["--ci", "{dir}/good.svg"],
+          args: [...SVG_VALIDATE_ARGS, "{dir}/good.svg"],
         },
       ),
     },
     options,
   );
+}
+
+/**
+ * 兼容历史导出名；行为委托给 `presetSvgValidate`。
+ * @param options - 认领面覆盖项
+ * @returns 检查器声明
+ */
+export function presetSvglint(options: PresetOptions = {}): CheckSpec {
+  return presetSvgValidate(options);
 }
 
 /**

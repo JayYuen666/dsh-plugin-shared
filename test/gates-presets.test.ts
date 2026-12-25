@@ -15,6 +15,7 @@ import {
   presetRuffFormat,
   presetShellcheck,
   presetSvglint,
+  presetSvgValidate,
   presetToml,
   presetTsc,
 } from "../lib/gates/presets.ts";
@@ -65,7 +66,8 @@ describe("gates/presets 检查器声明", () => {
     expect(spec.extensions).toStrictEqual([".md"]);
   });
 
-  it("svglint、shellcheck、toml 各自只认自己的扩展名", () => {
+  it("svg 校验、shellcheck、toml 各自只认自己的扩展名", () => {
+    expect(presetSvgValidate().extensions).toStrictEqual([".svg"]);
     expect(presetSvglint().extensions).toStrictEqual([".svg"]);
     expect(presetShellcheck().extensions).toStrictEqual([".sh"]);
     expect(presetToml(PY_LAUNCHER).extensions).toStrictEqual([".toml"]);

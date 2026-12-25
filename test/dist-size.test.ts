@@ -18,7 +18,8 @@ import path from "node:path";
 
 const pkgDir = path.resolve(import.meta.dirname, "..");
 
-const RUNTIME_BUDGET_BYTES = 91_200;
+// 远端执行主机适配作为独立工具侧模块发布，实测产物约 0.8 KB。
+const RUNTIME_BUDGET_BYTES = 93_000;
 
 const GATES_BUDGET_BYTES = 220_000;
 
