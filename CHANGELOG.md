@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.9
+
+### 宿主线切到 dsh 0.4.0-alpha.2
+
+本版只迁移宿主依赖窗口与对应文档、测试期望，公开导出面与子路径保持 0.3.8 的形状。
+
+#### Changed
+
+- **宿主契约钉版前移到 `0.4.0-alpha.2`。** `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 窗口统一为 `^0.4.0-alpha.2`，精确开发钉版同步到 `0.4.0-alpha.2`；运行期依赖 `@deepseek-ai/dsh-fs-patch` 同到 `0.4.0-alpha.2`；`@deepseek-ai/cordis` 的开发钉版与 peer 窗口改为 `4.2.2-alpha.4` / `^4.2.2-alpha.4`。`pnpm-workspace.yaml` 与 `pnpm-lock.yaml` 随根真源重新投影。
+- **文档与测试期望同步。** 两份 README 的 dsh 徽章、支持窗口与依赖边界说明改到 alpha.2；`test/publish-manifest.test.ts` 的 peer/dev/cordis 断言与 `test/text.test.ts` 的基线说明同步。两份 README 中 `remoteServiceKey` 冒号分隔符自 `0.4.0-alpha.1` 起生效的历史说明保持不变。
+
 ## 0.3.8
 
 ### 客户端远程服务键构造
