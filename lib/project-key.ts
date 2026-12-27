@@ -142,7 +142,7 @@ function isWindowsRoot(candidate: string): boolean {
 
 /**
  * cwd → 项目键。非字符串 / trim 后为空 / 归一后落到根目录 → `"default"`
- * （与记忆网关的回退键名一致）。
+ * （与收编时记忆网关的回退键名一致）。
  */
 export function deriveProjectKey(cwd: unknown, opts?: ProjectKeyOptions): string {
   if (typeof cwd !== "string") {

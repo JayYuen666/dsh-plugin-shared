@@ -9,7 +9,7 @@ import type { DotTone } from "./badge.ts";
  *  成败由旁边的相位文字与徽章（HTTP 状态码、`失败`/`完成` 文案）承担——
  *  给点再补一个名字，读屏会把同一件事念两遍。
  *  调用方若要在这张行里表达 ok/warn/err，请把文字放进 `badge` 或 `phase`，
- *  不要只靠颜色（WCAG 1.4.1）；两个现有消费方都是这么做的。
+ *  不要只靠颜色（WCAG 1.4.1）；使用该组件的消费方按此约定提供文字状态。
  */
 export function ToolRow(props: {
   /** 工具名（等宽呈现）。 */

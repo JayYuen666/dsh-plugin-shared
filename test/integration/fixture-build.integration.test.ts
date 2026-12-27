@@ -1,7 +1,6 @@
-// 集成测试：**真 rolldown** 在一个临时 fixture 包上跑完整构建链——所有真构建检查此前
-// 只验证过 shared 自己的布局（build-host.test.ts），stub 编排测试的输出形状是手写假设；
-// 「stub 假设 == rolldown 现实」只有真工具链能证。断言落在结构特征（自包含单文件、
-// 依赖外部化、生成头、json 数据内联）而不是字节，避免对 rolldown 产物的字节级脆弱断言。
+// 集成测试：用真实 rolldown 在临时 fixture 包上跑完整构建链。仅验证共享包自身布局或
+// stub 编排输出，不能覆盖真实解析、外部化和打包行为；本文件断言结构特征
+// （自包含单文件、依赖外部化、生成头、JSON 数据内联）而不是字节，避免脆弱的字节级断言。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";

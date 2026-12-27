@@ -1,30 +1,28 @@
-// test/host-freshness.ts —— host 侧产物一致性检查（指纹比对）（各包共用，复制式分发；消费仓的
-// 客户端侧有对应的 client-freshness.ts）。
+// test/host-freshness.ts —— host 侧产物一致性检查（指纹比对），供调用仓的构建测试复用；调用仓
+// 的客户端侧有对应的 client-freshness.ts。
 // 本包副本形态：只提供**证据**（磁盘 host 产物 vs 当期内存构建产物 + 包名与包根），用例注册留在
 // test/build-host.test.ts 的 describe 里。共享测试数据一旦自行 it()，它就变成用例文件，
 // vitest 的结构类规则（require-hook / consistent-test-it / valid-title）全部落到它上面。
 //
-// 背景：host.ts / lib/*.ts 改后忘跑 node build-host.mjs，dsh 载入的仍是旧 host.js。消费仓的
-// 客户端侧早就有这道检查（test/client-freshness.ts），host 侧缺这道检查时真实漏过一次：
-// danger-guard/host.js 的生成时间早于 host.ts 的下一次改动——产物已过期，而没有任何检查会报出来。
-// settings.js 由同一份 builder 的另一条导出产出，同样没人核对，所以它进的是同一道检查。
+// 背景：host.ts / lib/*.ts 改后忘跑 node build-host.mjs，dsh 载入的仍是旧 host.js。收编前的
+// 历史调用仓曾出现产物生成时间早于源码改动的情况；settings.js 由同一份 builder 的另一条导出产出，
+// 也纳入同一道检查。
 // mtime 断言在 git clone / touch 下不稳定，故用**指纹逐字节比对**：内存构建（build-host.mjs 的纯函数
 // 导出，不写入磁盘）vs 磁盘产物逐字节比对。源任何变更未重建，字节必不同，检查即失败。
 //
-// 用法（各包 test/build-host.test.ts 的指纹用例里）：
+// 用法（各调用仓的 build-host 测试里）：
 //   const evidence = await hostFreshnessEvidence(import.meta.url)
 //   —— 自动定位 ../host.js 与 ../build-host.mjs 的 buildHost()。第二个参数指名「另一条导出 +
-//   另一个产物文件」：danger-guard 的设置半走 builder: buildSettings、artifact: settings.js，
+//   另一个产物文件」：历史调用仓的设置半曾使用 builder: buildSettings、artifact: settings.js，
 //   两个产物各自比字节。导出名不在这里统一，因为改 builder 的导出名字比写清选项代价大。
 //
 // 形态自适应：构建函数返回字符串时按单文件逐字节比较；返回「待写入路径 → 正文」的 Map 时
-// （shared 的多入口 dist 产物，它根本不产 host.js，检查不替它硬造一个），两侧都转换成按路径排序的
-// 「相对路径 + 正文摘要」清单再比较。摘要只当字节身份（相同摘要即相同字节），失败时输出的是十来行、
-// 每行写明一个产物的 diff，而不是几十 KB 正文并排。
+// （shared 的多入口 dist 产物，它不产 host.js，检查不替它硬造一个），两侧都转换成按路径排序的
+// 「相对路径 + 正文摘要」清单再比较。摘要只当字节身份（相同摘要即相同字节），失败时按产物路径分行
+// 输出差异，不输出大段正文。
 //
-// 注意：构建函数必须是确定性构建（同输入同输出）。各包的 build-host.mjs 实测同一进程内双跑
-// 逐字节一致（rolldown 的 [hash] 是内容哈希，不含时间戳/随机数），逐字节相等成立；若未来构建
-// 引入非确定性，改为规范哈希比较并在 build-host.mjs 里输出 canonical 形态。
+// 注意：构建函数必须是确定性构建（同输入同输出）。当前构建器的内容哈希不包含时间戳或随机数；
+// 若未来引入非确定性，应改为规范哈希比较并在 build-host.mjs 里输出 canonical 形态。
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";

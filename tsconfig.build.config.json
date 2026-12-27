@@ -1,5 +1,5 @@
 {
-  "//": "配置 facet 的类型产物：rootDir 指仓根，故 config d.ts 落 dist/types/config/；配置引用的 lib/gates 依赖随程序面发出到 dist/types/lib/gates/。对外导出的类型路径仍是 dist/types/config/<name>.d.ts（package.json 逐条导出），嵌套 lib 只是这些声明的依赖面。include 用目录通配而不是枚举文件名：枚举写法下新加一份基座模块会得到「构建成功、消费端缺类型」——那是最难发现的一类缺件。exclude 只留非 .ts 的两类文档。",
+  "//": "配置 facet 的类型产物：rootDir 指仓根，故 config d.ts 落 dist/types/config/；配置引用的 lib/gates 依赖随程序面发出到 dist/types/lib/gates/。对外导出的类型路径仍是 dist/types/config/<name>.d.ts（package.json 逐条导出），嵌套 lib 只是这些声明的依赖面。include 用目录通配而不是枚举文件名：枚举写法下新加一份基座模块会得到「构建成功、消费端缺类型」——那是最难发现的一类缺件。exclude 只留两份非 TS 的 tsconfig JSON。",
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,

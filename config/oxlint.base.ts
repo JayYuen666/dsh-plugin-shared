@@ -159,7 +159,7 @@ export const OFF_JUSTIFICATIONS: Record<string, OffJustification> = {
   },
 
   // ===== 仅限特定文件：JS plugin 的按文件收窄 =====
-  // 实测方法同本表头：把该规则临时翻成 error 再跑九个消费仓，按 lib/src/host 与 test/scripts 分开数。
+  // 实测方法同本表头：把该规则临时翻成 error 再跑收编时的各消费仓，按 lib/src/host 与 test/scripts 分开数。
   "regexp/no-super-linear-backtracking": {
     kind: "仅限特定文件",
     measured: 23,
@@ -1174,7 +1174,7 @@ export const BASE_RULES: RuleTable = {
   "import/no-named-as-default-member": "off",
   // TS 7.0.2 对「同模块的分立 value import + import type」会丢 value 绑定
   // （lesson-loop/rules-reader.ts 实测 TS2307）；`prefer-top-level-if-only-type-imports`
-  // 正好允许「有 value 时用 inline type、纯类型时用顶层 import type」，避开该形态，实测十仓 0 条。
+  // 正好允许「有 value 时用 inline type、纯类型时用顶层 import type」，避开该形态（收编时各仓实测 0 条）。
   "import/consistent-type-specifier-style": ["error", "prefer-top-level-if-only-type-imports"],
   "import/no-duplicates": "error",
   "import/no-cycle": "error",
@@ -1440,8 +1440,8 @@ export const SCRIPTS_OVERRIDES: OxlintOverride = {
  * 「返回值函数被当 void 传参」，而 `.mjs` 没有 program 时 `promisify(execFile)` 这类重载会被推成
  * 第一支 `(cb) => void`，于是把 `execFile`（返回 ChildProcess）判成违规；同一份文件在 tsc
  * （strict + `noUncheckedIndexedAccess`）下 0 错，说明这是无 program 时的重载误判，不是缺陷。
- * 实测十仓里只有 dsh-scrapling 的 `test/install-probe.mjs` 命中（`promisify(execFile)` 那一行），
- * 其余九仓 0 —— 这条豁免不掩盖任何现存命中。
+ * 收编时实测只有 dsh-scrapling 的 `test/install-probe.mjs` 命中（`promisify(execFile)` 那一行），
+ * 其余消费仓 0 —— 这条豁免不掩盖任何现存命中。
  */
 export const UNTYPED_SCRIPT_OVERRIDES: OxlintOverride = {
   files: ["**/*.mjs"],

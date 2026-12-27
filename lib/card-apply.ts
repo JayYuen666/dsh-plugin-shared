@@ -18,10 +18,10 @@
 // 覆盖其他全局属性。没有自有槽时用 defineProperty 建自己的槽，原型链上的同名 setter
 // 不会被执行；原型链上是访问器或非协议值时同样拒绝。
 //
-// 消费方现状（`grep -rn claimApply` 各仓 `src/client-entry.ts`）：session-rescue、
-// ocr-review、scrapling 三张卡各用一个自己的 flag。lesson-loop 的卡片刻意不用这一个，
-// 它按 ctx 用 WeakSet 管理——理由写在它自己的 client-entry 注释里（单枚全局标记会被
-// 同一页面的第二个 ctx 拒绝），本文件只把那条限制登记在下面 `claimApply` 的说明里。
+// 收编时各消费仓的调用点记录：session-rescue、ocr-review、scrapling 三张卡各用一个自己的 flag。
+// lesson-loop 的卡片刻意不用这一个，它按 ctx 用 WeakSet 管理——理由写在它自己的
+// client-entry 注释里（单枚全局标记会被同一页面的第二个 ctx 拒绝），本文件只把那条限制
+// 登记在下面 `claimApply` 的说明里。
 //
 // 零依赖纯函数：不使用 node 内建，运行时只有 globalThis 一处状态（host/客户端两套
 // tsconfig 都可编译）。下面那条 cordis 导入是 **type-only**，`verbatimModuleSyntax` 下

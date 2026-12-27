@@ -1,7 +1,7 @@
 // lib/with-timeout.ts —— 「限时等待、到点不再等但底层操作继续跑」的竞速骨架。
 //
-// 收编标准见 README「逐字相同是收录标准」：dsh-scrapling（lib/url-policy.ts）与
-// dsh-dir-prep-organize（src/client-entry.ts）各有一份，剥掉一行拒绝值构造后逐字相同。
+// 收编时，dsh-scrapling（lib/url-policy.ts）与 dsh-dir-prep-organize（src/client-entry.ts）
+// 各有一份超时竞速实现；README 的收录标准是逐字相同，二者仅在拒绝值构造上不同。
 // 拒绝值按回调参数化——scrapling 的 label 拼串与 dir-prep 的本地化错误类型都是
 // 用户可见文案，属领域判断留在调用方；骨架只保证两件共有的语义：计时器在两端
 // （成功与超时）都清掉，不给事件循环留空转定时器；到点只是不再等待。

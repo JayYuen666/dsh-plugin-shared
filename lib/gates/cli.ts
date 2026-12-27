@@ -79,7 +79,7 @@ interface Options {
   readonly dsh: string | undefined;
 }
 
-/** 一条命令的子命令；`run` 可省略（十仓脚本仍写 `run --pre`）。 */
+/** 一条命令的子命令；`run` 可省略（各消费仓脚本仍写 `run --pre`）。 */
 type Subcommand = "run" | "record";
 
 /** 门禁的用法文案：参数错误统一从这里出，退出码 3。 */
@@ -301,7 +301,7 @@ const STATE_LABELS: Readonly<Record<GateStatus, string>> = {
   pass: "通过",
 };
 
-/** 行渲染用的状态文案：三种"不作为结果"的状态各有专名，其余按失败与否二分。 */
+/** 行渲染用的状态文案：非通过/失败的状态各有专名，其余按失败与否二分。 */
 const stateOf = (status: GateStatus | undefined, failed: boolean): string => {
   if (status === undefined) {
     return "未知";

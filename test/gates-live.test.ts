@@ -1,7 +1,7 @@
 // test/gates-live.test.ts —— 现场取证（lib/gates/live.ts）：不装真 dsh，用假宿主把三段判据都走一遍。
 //
-// 真回路（起 712M 的宿主）由 CI 那一格跑；这里钉的是「拿不到证据时不许写成证据」：
-// 启动行读不到、探针不通、探针不是 ok、宿主提前退出、add 失败、装配文件缺失，六条各一遍。
+// 本文件用假宿主覆盖现场取证分支：启动行读不到、探针不通、探针不是 ok、宿主提前退出、
+// add 失败、装配文件缺失等情况分别有对应用例。真实 dsh 启动与回环探针需在安装宿主的验收环境验证。
 import { describe, it, onTestFinished } from "vitest";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

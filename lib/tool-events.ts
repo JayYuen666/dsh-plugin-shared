@@ -1,5 +1,5 @@
-// lib/tool-events.ts —— tool 事件流记录（quality-gate EditAccumulator 与
-// danger-guard FactGate 证据链的公共实现，已统一到 shared）。
+// lib/tool-events.ts —— tool 事件流记录。收编时，quality-gate 的 EditAccumulator 与
+// danger-guard 的 FactGate 证据链使用同一套事件读取约定，相关公共实现统一到本模块。
 //
 // 共性问题（两插件各自实现同一约定、双份维护）：
 //   1. tool/call 的 arguments 官方是模型产出的**原始 JSON 字符串**，而 PTC 子调度的
@@ -19,7 +19,7 @@
 // 而不是靠注释照抄 d.ts 行号。PTC 两个变体同为官方面：载荷类型与 `SessionEventMap`
 // 增补都来自 `@deepseek-ai/dsh-tool-registry-ptc/types`（官方 types.d.ts 自带那份增补），
 // 本包不再自声明。alpha.3 把宿主包从 `dsh-tool-executor-ptc` 改名为 `dsh-tool-registry-ptc`；
-// `engines.dsh` 与各 dsh peer 都收在单条 `^0.4.0-alpha.2` 上，窗口里只有这一代宿主。
+// `engines.dsh` 与各 dsh peer 都收在单条 `^0.4.0-rc.1` 上，窗口里只有这一代宿主。
 //
 // ⚠ PTC 类型面的跨包边界：本包发运的是 dist/types/*.d.ts，官方包
 // `@deepseek-ai/dsh-tool-registry-ptc/types` 的裸说明符会存活进

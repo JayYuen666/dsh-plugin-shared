@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.10
+
+### 宿主线切到 dsh 0.4.0-rc.1
+
+#### Changed
+
+- **宿主契约前移到 `0.4.0-rc.1`。** `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 窗口统一为 `^0.4.0-rc.1`，精确开发钉版同步到 `0.4.0-rc.1`；运行期依赖 `@deepseek-ai/dsh-fs-patch` 同到 `0.4.0-rc.1`；`@deepseek-ai/cordis` 的开发钉版与 peer 窗口改为 `4.3.0` / `^4.3.0`。`pnpm-workspace.yaml` 与 `pnpm-lock.yaml` 随根真源重新投影。
+- **文档与测试期望同步。** 两份 README 的 dsh 徽章、支持窗口与依赖边界说明改到 rc.1；`test/publish-manifest.test.ts` 的 peer/dev/cordis 断言与 `test/text.test.ts` 的基线说明同步。`lib/tool-events.ts` 的宿主窗口注释更新；公开导出面与子路径形状不变。
+
 ## 0.3.9
 
 ### 宿主线切到 dsh 0.4.0-alpha.2

@@ -1,8 +1,7 @@
 // lib/instance-lock.ts 单元测试：单实例锁的判定表 + 「能力缺席不拦功能」的边界。
 //
-// 这里**刻意不测 fiber 生命周期**：那一段由 /tmp 探针在真 cordis 上验过（重复 provide 同步
-// 抛错、catch 之后同 fiber 仍健康、卸载后锁释放），而单测里没有真 cordis 上下文可造。本文件
-// 钉的是本模块自己的判定表——每一格都独立写明期望，不从实现派生。
+// 本文件覆盖单实例锁的同步判定表。fiber 生命周期依赖真实 cordis 运行上下文，
+// 本文件不构造该环境；这里的用例只钉本模块自身的判定分支，期望值独立写明。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { claimInstance } from "../lib/instance-lock.ts";

@@ -25,7 +25,7 @@ export function isArrayValue(value: unknown): value is readonly unknown[] {
 /**
  * 未知值 → 数组：非数组一律空表，且不把撤销 Proxy 的异常抛穿。
  *
- * 这是 `unknownArray` 一族（四个消费仓各一份）的唯一实现。
+ * 这是收编时 `unknownArray` 一族（当时四个消费仓各有一份）的唯一实现。
  * 与 `isArrayValue` 的分工：那个回答「是不是数组」，这个回答「不是数组时拿什么继续读」。
  * @param value - 待判定的值
  * @returns 原数组（只读视图），或空表

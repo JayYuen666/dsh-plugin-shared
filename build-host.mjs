@@ -94,13 +94,13 @@ const entries = [
   // 虚拟 skill 注册同理：技能名与正文都是各包自己的数据，根 barrel 里没有通用消费方，
   // 进 barrel 只是给每个运行期消费方多一次导入。
   "lib/skill.ts",
-  // 占位符插值：六个插件各写过一遍（两派语义），现在只有这一份。同样只走子路径——
+  // 占位符插值：收编时六个插件各写过一遍（两派语义），现在只有这一份。同样只走子路径——
   // 消费方是各包的 messages.ts，根 barrel 里没有通用消费方。
   "lib/placeholder.ts",
   // Typert 客户端读取器的公共骨架：类型面引用 typert-protocol，照 remote-marker 的
   // 取舍不进 barrel（根 barrel 的消费方不都需要这枚值面）。
   "lib/typert-client.ts",
-  // sessionProjections 新旧两代注册协议的判别件：消费方只有两个，进 barrel 只会让
+  // sessionProjections 新旧两代注册协议的判别件：收编时消费方只有两个，进 barrel 只会让
   // 其余运行期消费方为它多一次导入。
   "lib/session-projection.ts",
   // 限时竞速骨架：零依赖，客户端消费方（dir-prep）从 ./client 取、宿主侧消费方

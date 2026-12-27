@@ -1851,7 +1851,6 @@ export function enclosingFunctionName(ast: AstNode, target: AstNode): string | n
   return null;
 }
 
-/** 条件出口之后还有状态推进（循环里继续上溯、清理后继续）。 */
 /** 变量声明是否在条件出口后推进了捕获值的派生状态。 */
 function declarationRecovers(
   statement: AstNode,
@@ -2961,7 +2960,7 @@ function returnsCapturedValue(path: readonly AstNode[], name: string): boolean {
  * 测试文件里的“收下待断言”豁免。
  *
  * 只认可验证的形态：catch 把捕获值赋给外层绑定，同一测试/顶层块后续有断言读到该绑定，
- * 中间没有覆盖，且 catch 本身没有 throw/return/log。仅凭 60 行窗口里出现 `expect(` 不再放行。
+ * 中间没有覆盖，且 catch 本身没有 throw/return/log。仅凭固定行数窗口里出现 `expect(` 不再放行。
  * @param code - 源码
  * @param ast - 与 code 同一份 Program
  * @param clause - CatchClause

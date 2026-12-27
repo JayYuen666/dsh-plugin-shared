@@ -965,7 +965,7 @@ describe("fixtures 不改变 adapter 三门的认领面", () => {
       assert.deepEqual(decoratedResult.facts, plainResult.facts);
       assert.deepEqual(decoratedResult.issues, plainResult.issues);
     }
-    // 写死一份读数：两台夹具文件都落在认领面里，夹具清单一位都没削掉它们。
+    // 写死一份读数：两个源文件都落在认领面里，fixtures 清单没有削掉其中任何一个文件。
     assert.deepEqual(
       before.map((result) => result.facts),
       [

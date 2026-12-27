@@ -4,10 +4,8 @@
 //   1. 兼容：绝对且已规范的路径，键与"纯字符串归一"的旧实现逐字节相同（存量键不迁移，
 //      与记忆网关对照用的 agent_id 关系不破）；
 //   2. 修复：相对路径 / `..` 冗余段 / 软链接（macOS /tmp ↔ /private/tmp）归一到同一个键。
-// realpath 与 sep 都经 opts 注入，测试不碰真实文件系统（node/no-sync 底线，也不依赖 runner
-// 环境）。`sep` 现在定的是整条路径语义分支（字形 + 解析），所以 POSIX 与 Windows 两条分支在任一
-// runner 上都同样可判定——只注入字形时，POSIX 那几条在 Windows runner 上会拿到拼过 cwd 的原生
-// 解析结果，字面量键立即漂移（实测 windows-latest 四条失败）。
+// `sep` 决定整条路径语义分支（字形与解析），因此 POSIX 与 Windows 分支需要显式注入；
+// 只替换字形而使用原生解析时，Windows runner 上的相对路径会先拼接当前工作目录，字面量键可能漂移。
 
 import { describe, expect, it } from "vitest";
 import path from "node:path";

@@ -422,8 +422,8 @@ describe("布局组件", () => {
   });
 
   it("statusBar 的分隔号挂在前一条目内部，且末条不带", async () => {
-    // 独立的 flex 间隔项在换行时会跑到行首（120px 宽实测两行以「· 」开头）；挂进前一条目后，
-    // 条目与它的分隔符共用一个折行单元。这里钉的是结构：每条最多一枚间隔号、末条没有。
+    // 独立的 flex 间隔项换行后可能落在行首；挂进前一条目后，条目与分隔符共用一个折行单元。
+    // 这里钉的是结构：每条最多一枚间隔号、末条没有。
     const view = await mount(createElement(StatusBar, { items: ["候选 1", "生效 2", "归档 0"] }));
     const bar = view.container.querySelector(".dsu-statusbar");
     assert.ok(bar !== null);
@@ -1354,7 +1354,7 @@ describe("selectField", () => {
 
   it("候选项标签为空时补 aria-label=值，不给读屏留一颗没有名字的选项", async () => {
     // 空 label 的 `role="option"` 在 axe 里是 button-name critical（内容只有一个空 span）。
-    // 九仓标签来自宿主 locale（缺键回 key 本身），当前触发不到；这里是防上游给空串的防线。
+    // 消费方标签来自宿主 locale（缺键回 key 本身），当前触发不到；这里是防上游给空串的防线。
     const view = await mount(
       createElement(SelectField, {
         label: "形态",

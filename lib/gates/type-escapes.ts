@@ -328,7 +328,7 @@ export async function runTypeEscapes(ctx: GateContext): Promise<GateResult> {
     issues.push(...collected.issues);
     waived += collected.waived;
   }
-  // 两条照会都只在确有发生时出现：零豁免的仓，report 与改动前逐字节相同。
+  // 豁免或夹具未发生时不追加相应说明。
   const notes = [
     ...(waived > 0 ? [waivedNote(waived)] : []),
     ...(fixtures.count > 0 ? [fixturesNote(fixtures.count)] : []),

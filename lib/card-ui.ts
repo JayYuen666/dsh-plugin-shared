@@ -47,8 +47,8 @@ export { ToolRow, ToolRowGrid, ToolRowItem } from "./card-ui/tool-row.ts";
 // id 分配器：消费方自建控件要接进同一套 id 体系（README 里当作对消费方可见的概念描述），
 // 所以 `useDomId` 与底层的 `nextDomId` 都必须能从 barrel 取到。
 export { nextDomId, useDomId } from "./card-ui/ids.ts";
-// 空白判定与拼接：`trim() !== ""` 这条判空在九个消费仓里各写了一遍（15 处），
-// 在这里收成唯一一份，避免「有的地方判空、有的地方只判 undefined」两种口径并存。
+// 空白判定与拼接：消费方曾在多处写重复判空，这里收成唯一一份，避免
+// 「有的地方判空、有的地方只判 undefined」两种口径并存。
 export { hasText, joinText } from "./card-ui/text.ts";
 // 插槽判空（收 ReactNode）：调用方要把「这一位到底有没有内容」判在渲染之前时用它，
 // 与 hasText 同一条「空白算没说」的口径，只是收窄方向相反。

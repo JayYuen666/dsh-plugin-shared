@@ -345,8 +345,8 @@ describe("buildHostEntries", () => {
   });
 
   it("devDependencies 默认不外部化：只在 dev 段的包交给打包器", async () => {
-    // 八仓的形状：宿主包同时写在 peer 与 dev，peer 一侧已覆盖外部化需要；dev 若默认也外置，
-    // 「只在编译期出现、运行期该内联」的包会意外留成裸 require。
+    // 各消费仓的常见形状：宿主包同时写在 peer 与 dev；peer 一侧已覆盖外部化需要。
+    // dev 若默认也外置，「只在编译期出现、运行期该内联」的包会意外留成裸 require。
     const { factory, calls } = stubRolldown({ outputs: [[chunkOf()]] });
     const root = await fixtureRoot({
       ...BASE_MANIFEST,
@@ -2030,8 +2030,8 @@ describe("buildClientArtifacts", () => {
   });
 
   it("包名登记了但子路径没登记：同样失败（按包名边界外置的配套闸门）", async () => {
-    // 这正是三个仓泄漏的形态：外置规则按包名命中，产物里留下一条宿主模块表里没有的
-    // require。宿主按说明符全等查键，所以「包名在清单里」不等于「这一条能加载」。
+    // 这是收编时部分消费仓出现过的泄漏形态：外置规则按包名命中，产物里留下一条宿主模块表
+    // 没有的 require。宿主按说明符全等查键，所以「包名在清单里」不等于「这一条能加载」。
     const leaked = `const x = require("${SHARED_TOOL}");`;
     const { factory } = stubRolldown({ outputs: [[chunkOf(leaked)]] });
     const root = await fixtureRoot(BASE_MANIFEST);

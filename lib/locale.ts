@@ -47,8 +47,8 @@ export const LOCALE_PREFERENCE_FIELD = "preference";
  *
  * 值域收在 string 上，用**同构映射类型**而不是 `Record<string, string>`：实测（tsc）消费方
  * 全部用 `interface Messages { readonly xxx: string }` 声明，而 interface **拿不到**隐式索引
- * 签名——写成 `Messages extends Record<string, string>` 会让全部消费方 TS2322，那是外溢到
- * 9 个包的破坏性变更。映射类型对 interface 与 type 都成立（test/type-guards.test.ts 固定）。
+ * 签名——写成 `Messages extends Record<string, string>` 会让当时的消费方 TS2322，形成跨包
+ * 破坏性变更。映射类型对 interface 与 type 都成立（test/type-guards.test.ts 固定）。
  * 收窄前实测到的缺口：`messagesFor({ zh: { g: 1 }, en: { g: "x" } }, "zh")` 零错误通过，即文件头
  * 「值不是字符串都在 tsc 阶段就红」原本只在消费方自己声明 `Messages` 时才成立。
  */

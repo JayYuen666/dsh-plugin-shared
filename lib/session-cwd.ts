@@ -1,9 +1,9 @@
 // lib/session-cwd.ts —— 会话「当前工作区」的唯一读取口径。
 //
-// 为什么值得单点定义：ocr-review 与 zvec-grep 各写了一遍 98 tokens 的同构函数：
-// 活目录优先（`ctx.workingDirectory.get(session)`），服务缺席或给不出非空串时回落
-// `session.header.cwd`（创建期快照）。宿主 `cd` 之后只有前者会跟着变，所有按工作区
-// 解析相对路径的判据都必须用这一份，否则会把目标归一到建会话时的旧目录。
+// 收编时，ocr-review 与 zvec-grep 各有一份同构函数：活目录优先
+//（`ctx.workingDirectory.get(session)`），服务缺席或返回空串时回落
+// `session.header.cwd`（创建期快照）。宿主执行 `cd` 后只有前者会变化；按工作区解析相对
+// 路径的判断都必须使用同一口径，否则可能把目标归一到建会话时的旧目录。
 //
 // 形状按 unknown 收：跨进程/旧宿主递来的 agent 可能缺 session、缺 ctx，或者服务只装了
 // 一半；这里只做「取得到就取、取不到就回落」，不抛。

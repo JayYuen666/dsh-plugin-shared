@@ -93,8 +93,8 @@ interface InvalidState {
  * 让各卡各写一遍：漏掉 `clear` 的症状是保存后红框还在，漏掉 `resetToken` 的透传是撤销后
  * 非法值仍留在框里，两者都是「看起来保存成功了但还在报错」。
  *
- * @returns 状态与两个出口（`fields` / `resetToken`）；返回对象按这两个值记忆化，二者都没变时
- *   交回同一份引用，所以可以直接把它摊给保存条与每个数字框。**不要把它整份放进
+ * @returns 越界状态、重置信号、计数与更新、清理操作。返回对象按状态记忆化；
+ *   `fields` 与 `resetToken` 未变时交回同一份引用，所以可以直接把它摊给保存条与每个数字框。**不要把它整份放进
  *   `useEffect` / `useMemo` 的依赖数组**——`clear` 会推进 `resetToken`，而「保存成功后用
  *   effect 调 clear」正是这套状态最典型的自激写法（每次 clear 都让 effect 重跑一次）。要依赖
  *   就只依赖真正需要的 `blocked` / `count` 那一位。

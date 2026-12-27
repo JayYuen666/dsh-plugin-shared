@@ -1,9 +1,9 @@
 // test/session-projection.test.ts —— 新旧两代注册协议判别件的单元判据。
 //
-// 判序（先 handle 后 disposer）与「可调用性不当 handle 排除条件」这两条承重语义由
-// lib/session-projection.ts 文件头与消费仓（danger-guard fail-open / session-rescue
-// fail-fast）各自的行为用例共同覆盖；这里钉判别函数本身的输入类别，外加两条防御面：
-// 属性读取本身抛错（惰性 getter / Proxy 陷阱）时仍要交回 null，而不是把异常抛给调用方。
+// 判序（先 handle 后 disposer）与「可调用性不当 handle 排除条件」由 lib/session-projection.ts
+// 的契约和调用方测试共同覆盖；本文件固定判别函数的输入类别与防御行为：属性读取抛错
+// （惰性 getter 或 Proxy 陷阱）时返回 null，不把异常抛给调用方。收编前的历史调用仓曾有
+// fail-open 与 fail-fast 两种处理取向，具体调用行为以各仓测试为准。
 import { describe, expect, it } from "vitest";
 import {
   discriminateProjection,

@@ -164,9 +164,9 @@ describe("shared buildHost()", () => {
       "skill",
       // 占位符插值同样只走子路径：消费方是各包自己的 messages 表。
       "placeholder",
-      // 三个新骨架模块同样不进根 barrel：typert-client 类型面引用 typert-protocol（不装
-      // typert 的消费方不该被 barrel 逼着解析它）；session-projection 消费方只有两个；
-      // with-timeout 客户端内联 / 宿主外置两种取法都走 ./tool 或 ./client。
+      // 三个骨架模块同样不进根 barrel：typert-client 类型面引用 typert-protocol（不装
+      // typert 的消费方不该被 barrel 逼着解析它）；session-projection 只服务需要会话投影
+      // 的消费方；with-timeout 客户端内联、宿主外置两种取法都走 ./tool 或 ./client。
       "typert-client",
       "session-projection",
       "with-timeout",

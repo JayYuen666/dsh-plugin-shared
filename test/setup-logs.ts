@@ -7,9 +7,9 @@
 //   ③ 生产侧一行不改：级别、文案、时机全部照旧，记录清单只在测试进程里接管输出。
 // 用例要看日志内容时用 logged()/loggedText() 取，断言写在用例里。
 //
-// 本包与兄弟包（danger-guard / quality-gate / lesson-loop / session-rescue /
-// dir-prep-organize）共用这一份形状。本包的标签**带模块后缀**（`[shared/lesson-bus]`），
-// 所以认领判断必须允许「包名之后直接是 `/` 或收尾 `]`」这两种继续，而不是写死整串标签。
+// 收编时，多个历史调用仓使用相近的日志记录方式（包括 danger-guard、quality-gate、
+// lesson-loop、session-rescue 与 dir-prep-organize）。当前共享实现只识别本包标签：
+// 标签可能是 `[shared]` 或 `[shared/module]`，认领判断需要允许包名后的 `/` 与收尾 `]`。
 import { afterEach, beforeEach, vi } from "vitest";
 import assert from "node:assert/strict";
 

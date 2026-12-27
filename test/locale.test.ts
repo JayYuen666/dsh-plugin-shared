@@ -167,19 +167,10 @@ describe("messagesFor", () => {
 
 describe("升级兼容：resolveLocale 的可认集合必须跟着官方 LOCALE_IDS 走", () => {
   it("官方 LOCALE_IDS 里每一门语言都能被 resolveLocale 认出来", () => {
-    // 这条是本模块唯一真正的「宿主加语言」防线。现状：`Locale` 类型取自官方
-    // `BuiltInLocaleId`（所以宿主加一门语言时，`MessagesCatalog` 会逼所有消费方补上那门
-    // 的字典——编译期就会报错），但 `resolveLocale` 的**取值**是自己写死的
-    // `en`/`zh` 两个比较。宿主加了第三门语言时：类型变宽、消费方被迫补字典（有报错），
-    // 而 resolveLocale 永远选不中它 —— 设置里选了那门语言的用户会静默拿到默认语言文案，
-    // 没有任何测试会失败。
-    //
-    // 这里不去改实现：`resolveLocale` 若改成从 LOCALE_IDS 取值，就得把 client 包变成宿主侧
-    // 的**运行期**依赖（本文件头为另两个常量刻意避开了这件事）。改成测试固定，让升级时这道
-    // 检查**失败**，由人决定「支持新语言」还是「明确不支持」，而不是静默取不到。
-    // LOCALE_IDS 官方声明成元组（当前 `readonly ["zh", "en"]`），宿主加语言时类型跟着变成
-    // 三元组，所以下面的循环**不可能一次都不执行**——不需要再加一条长度断言（那条会被
-    // typescript/no-unnecessary-condition 判成永远成立）。
+    // 官方新增语言时，这个循环会把“类型已经放宽、显式解析尚未覆盖”的情况暴露为失败。
+    // 这里不直接从 LOCALE_IDS 派生解析取值，因为那会让宿主侧解析模块在运行期依赖
+    // dsh-client-locale；是否扩展语言集合由维护者结合客户端兼容范围决定。
+    // 不额外断言元组长度：空集合会使下方默认值成员断言失败。
     for (const id of LOCALE_IDS) {
       // 主语言子标签写法同样要落位（en-US / zh-Hans-CN 都归到主语言）。
       assert.equal(resolveLocale(id), id, `官方支持的 ${id} 却选不中`);

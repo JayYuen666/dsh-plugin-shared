@@ -1,12 +1,12 @@
 // lib/typert-client.ts —— Typert Remote 客户端读取器的公共骨架。
 //
-// 收编标准见 README「逐字相同是收录标准」：以下三个单元此前在七个仓的客户端读取面里
-// 逐字或 α-等价地出现（RemoteHost 七份、RemoteMounter 七份、isRemoteMounter 七份）；
+// 收编时，以下三个单元在七个消费仓的客户端读取面中存在逐字或 α-等价实现（README 的
+// 收录标准为逐字相同）：RemoteHost 七份、RemoteMounter 七份、isRemoteMounter 七份。
 // 骨架的其余位——descriptors、codec/schema、命名空间常量、unwrap 的宽严、错误文案、
 // 挂载缓存语义（命名空间缺失时清不清缓存两派并存）——是各仓的领域判断，留在原地。
 // `parseOrThrow` 也已收编：它原来绑定 zod（`z.prettifyError`），现在把 describe 作为
 // 参数注入，本包因此仍然不新增 zod 依赖面。`remoteMounterOf` 是同一段
-// 「try 读 remote → 判形状」的一段样板，九个消费仓共用；strict 显式传入，不替调用方决定缓存语义。
+// 「try 读 remote → 判形状」的一段样板，各消费仓共用；strict 显式传入，不替调用方决定缓存语义。
 //
 // ⚠ 只经 `./client` 取用，**不进根 barrel**：本模块的类型面引用
 // `@deepseek-ai/dsh-typert-protocol`（InvocationDescriptor），而根 barrel 的消费方不都需要
@@ -96,9 +96,9 @@ export interface SafeParser<Value, ErrorType> {
 /**
  * `safeParse` 失败即抛 `TypeError`，失败文本由调用方注入。
  *
- * 为什么不把 `z.prettifyError` 写死：那会让 shared 新增第一个 zod 依赖面，而 shared 的
- * manifest 契约只允许 `dsh-fs-patch` 一枚普通依赖。调用点传 `z.prettifyError` 时，
- * `ErrorType` 由 `ZodType<T>` 推成 `ZodError`，不需要任何断言。
+ * 不把 `z.prettifyError` 写死在本模块：这会在 shared 中引入 zod 依赖面，而当前错误文本
+ * 转换由调用方注入。调用点传入 `z.prettifyError` 时，`ErrorType` 由 `ZodType<T>` 推成
+ * `ZodError`，不需要额外断言。
  * @param schema - 带 `safeParse` 的 schema
  * @param value - 待解析的值
  * @param describe - 把失败 error 转成人读文本

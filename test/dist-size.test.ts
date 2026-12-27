@@ -18,7 +18,7 @@ import path from "node:path";
 
 const pkgDir = path.resolve(import.meta.dirname, "..");
 
-// 远端执行主机适配作为独立工具侧模块发布，实测产物约 0.8 KB。
+// 远端执行主机适配作为独立工具侧模块发布。
 const RUNTIME_BUDGET_BYTES = 93_000;
 
 const GATES_BUDGET_BYTES = 220_000;
@@ -26,12 +26,10 @@ const GATES_BUDGET_BYTES = 220_000;
 const CLIENT_BUDGET_BYTES = 73_200;
 /** 宿主运行期不装载客户端 bundle：UMD 由模块图在浏览器侧按行提供，ESM 只是 Node 测试与类型声明的入口。 */
 const HOST_RUNTIME_EXCLUDE = new Set(["client.js", "client-entry.js"]);
-// 0.3.8 新增 remoteServiceKey 导出后当前构建实测 1899 B；预算给到 2200 B 覆盖该导出与后续小幅演进。
+// 客户端入口只承担模块转出；预算保留小幅演进余量，门面开始承载实现时应调整构建结构。
 const CLIENT_ENTRY_BUDGET_BYTES = 2200;
 
-// 配置面现在包含覆盖率运行标记 reporter（目标集 + 输入哈希 + 报告哈希）。
-// 它必须在 vitest 配置进程内可用，因此随 config bundle 发布；实测 41.0 KB，
-// 预算给到 42 KB，超过时先确认没有把 gate 引擎或客户端代码带进配置面。
+// 配置面包含覆盖率运行标记 reporter，目标集、输入哈希与报告哈希都需要在配置进程内计算。
 const CONFIG_BUDGET_BYTES = 42_000;
 
 const BUILD_BUDGET_BYTES = 44_200;

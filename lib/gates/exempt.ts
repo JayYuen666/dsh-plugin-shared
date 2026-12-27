@@ -1,6 +1,6 @@
 // lib/gates/exempt.ts —— 两套豁免的唯一判据：单行 `gates-allow:` 与整文件夹具 `fixtures`。
 //
-// 为什么单独一处：十仓清零存量时，「一行是假阳性」与「整份文件都是故意写坏的样本」是两种
+// 为什么单独一处：收编时各仓清零存量，「一行是假阳性」与「整份文件都是故意写坏的样本」是两种
 // 完全不同的豁免，但每门都要用到。判据散在各门里，就会出现某一门按「本行」算、另一门按
 // 「本行与上一行」算的分裂——同一处标记在不同门里得到两种回答，报告读起来就是两套规则。
 //
@@ -221,7 +221,7 @@ export const waivedNote = (count: number): string => `${count} 处命中由 gate
 export const fixturesNote = (count: number): string => `${count} 个夹具文件不参与判定`;
 
 /** 把一份候选 issue 按单行免罚过滤掉，并数出被免掉的条数。
- *  十门各自的 issue 形状相同（`id` / `file` / `line` / `message`），差别只在行号怎么来；
+ *  各门的 issue 形状相同（`id` / `file` / `line` / `message`），差别只在行号怎么来；
  *  判据与计数集中在这里，报告里的 `waived` 才不会一门一个口径。
  *  没有行号的 issue（按文件产的，如 orphans 的 entry-missing）无法按行免罚，原样保留——
  *  那类命中归整文件夹具管，不归 `gates-allow` 管。

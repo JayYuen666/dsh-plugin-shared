@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// lib/card-ui/invalid.ts 的 `useInvalidFields()` 单元测试：越界状态机的四条判据。
+// lib/card-ui/invalid.ts 的 `useInvalidFields()` 单元测试：固定越界状态机的关键行为。
 //
 // 为什么要在这一层钉：这套状态（越界集 + 重置信号 + 清空）原先在多个消费仓各写一遍，
 // 现在收进 shared。它的两个出口都只在**行为**上看得出来——`clear()` 漏掉的表现是保存后

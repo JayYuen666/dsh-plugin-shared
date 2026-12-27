@@ -83,18 +83,12 @@ describe("fieldOf（从 unknown 投影单个字段）", () => {
     assert.equal(fieldOf(["x"], "0"), undefined);
   });
 
-  it("取值走原型链 —— 这条是承重的：类实例的能力探测靠它，改成 hasOwn 会打断三个包", () => {
-    // 消费方的能力探测读的是**原型上的方法**，不是自有键。具体调用点（本文件不会被发布，
-    // 所以包名可以写在这儿；lib/record.ts 的声明 JSDoc 里不能写，会随 .d.ts 发出去）：
-    //   typeof fieldOf(settings, "describe") === "function"
-    //     quality-gate/host.ts、lesson-loop/host.ts
-    //   hasMethods(fieldOf(value, "timer"), ["timeout"])
-    //   hasMethods(fieldOf(value, "settings"), ["describe", "mutate"])
-    //     session-rescue/host.ts
-    //   typeof fieldOf(session, "snapshotEvents") === "function"
-    //     session-rescue/host.ts
-    // cordis 服务对象的方法都在原型上。把它改成 Object.hasOwn，上面每一处都会判否，
-    // 各消费包随即认不出合法的 cordis 服务——而误判的表现是「静默返回 false」，不是报错。
+  it("取值走原型链 —— 这条是承重的：类实例的能力探测靠它，改成 hasOwn 会打断依赖原型方法的调用方", () => {
+    // 收编前多个历史调用仓的能力探测读取原型上的方法，例如 describe、settings、timer、
+    // snapshotEvents。调用点不随测试文件发布，因此这里保留历史名称作为来源记录：
+    //   quality-gate/host.ts、lesson-loop/host.ts、session-rescue/host.ts。
+    // cordis 服务对象的方法通常挂在原型上；改成 Object.hasOwn 会使这些探测返回 false，
+    // 且误判表现为静默失败。
     // 用显式原型而不是 class：cordis 服务对象本来就是「方法挂在原型上的普通对象」，
     // 这比 class 实例更贴近真实形状，也免掉 class 成员那两条 lint。
     const proto = { describe: (): string => "ok" };

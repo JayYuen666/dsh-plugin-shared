@@ -684,8 +684,8 @@ function markerStep(source: string, marker: string, index: number, state: Marker
  * 候选面不能按「行里出现过这串字符」算——标记名本身会出现在常量定义、测试夹具、
  * CHANGELOG 行文里，那些都不是豁免。只有落在注释里的才算候选。
  *
- * 逐字符扫，字符串字面量（含模板串）里的标记不算；正则字面量里的不算同一份小心，
- * 这里只按「注释里没有代码」这一条判，正则里出现标记串的概率低到不值得引入词法器。
+ * 逐字符扫描，字符串字面量（含模板串）里的标记不算注释；当前扫描器不解析正则字面量，
+ * 因此正则中的标记也不会被排除。正则中出现标记串的概率较低，当前实现不引入完整词法器。
  * @param source - 原始源码
  * @param marker - 理由标记（含冒号）
  * @returns 1 起行号数组
@@ -761,9 +761,8 @@ function afterQuoted(text: string, start: number, quote: string): number {
   return text.length;
 }
 
-/** 模板嵌套的硬上限：递归下降在恶意/生成代码的深层模板上会栈溢出。
- *  超过上限时抛出可识别的 RangeError，由扫描门记成「扫描失败」而不是「读失败」；
- *  上限远高于真实源码（十仓最深的样式模板只有个位数层）。 */
+/** 模板嵌套的硬上限：递归下降在恶意或生成代码的深层模板上会栈溢出。
+ *  超过上限时抛出可识别的 RangeError，由扫描门记成「扫描失败」而不是「读失败」。 */
 export const MAX_TEMPLATE_DEPTH = 256;
 
 function afterTemplateExpression(text: string, start: number, depth = 0): number {

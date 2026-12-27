@@ -37,7 +37,7 @@ const excludedTestFiles: string[] = [
 
 export default definePackageConfig({
   coverageInclude: ["lib/**/*.{ts,tsx,mts,cts}"],
-  // 门禁引擎是 node-only 的 ./tool 子路径，由 test/gates*.test.ts（538 条）与真实 `run --pre`
+  // 门禁引擎是 node-only 的 ./tool 子路径，由 gates 相关测试文件与真实 `run --pre`
   // 自我取证；它的控制流以防御性 AST 分支为主，逐语句 100% 只会把测试写成实现镜像。
   // 运行期 / 客户端切面仍按四项 100% 判，统计范围不因此放宽。
   coverage: { exclude: [...COVERAGE_EXCLUDES] },

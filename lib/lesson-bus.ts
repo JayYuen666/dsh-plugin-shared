@@ -1,17 +1,14 @@
 // lib/lesson-bus.ts —— 调用 lessonLoop 服务的统一出口。
 //
-// 为什么需要这一份：lesson-loop 的规则库存进 settings 命名空间后，report / pass 的落库
-// 是异步的（返回 Promise）。三个调用方原本都用 `try { bus.report(...) } catch { 记日志 }`
-// 包住同步调用；换成异步后失败以 rejection 的形式出现，try/catch 抓不到——既把失败
-// 悄悄丢弃，又给进程留一个 unhandled rejection。四处调用点各写一份 catch 会养成四种
-// 不完全一样的失败处理，所以统一成这一个函数：同步抛错与异步拒绝都交给同一个 onFailure。
+// 收编时，lesson-loop 的规则库存入 settings 命名空间后，report / pass 的落库是异步操作。
+// 同步 try/catch 无法捕获 Promise rejection；多个调用点分别编写 catch 还会形成不一致的
+// 失败处理。本模块统一处理同步抛错与异步拒绝，并交给同一个 onFailure。
 
 // 可等待类型直接用全局的 PromiseLike<unknown>，不再本地手写一份 thenable 接口：标准库那份
 // 描述的就是同一件事（只认 then 方法，真 Promise 与自带 then 的替身都算），手写一份只会
 // 与它漂移，还要自己维护与下面那个判别谓词的一致性。本模块只 await、从不调 .then，所以
 // lib.d.ts 里 onrejected 的 any 不会渗进这里的类型声明。
-// isThenable 导出给 lib/job-outcome.ts 复用（此前两份逐字相同、md5 一致）；经 barrel 的
-// `export *` 进入公共面，对消费方 additive。
+// isThenable 同时供 lib/job-outcome.ts 复用；经 barrel 的 `export *` 进入公共面。
 
 /**
  * 值是否为可等待对象。逐层收窄而不是 instanceof Promise：宿主给的 Promise 可能来自另一份

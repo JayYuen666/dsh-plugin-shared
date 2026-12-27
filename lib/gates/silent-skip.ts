@@ -3,10 +3,9 @@
 // 测试不得静默跳过：skip / todo / only / 条件挂起 / skipIf 都是「没用例也报绿」的入口。
 // 用户口径是严格执行：源码不再出现 skipIf，平台门控移到 vitest 配置层表达。
 //
-// `skip:` 选项只认**调用实参里的对象字面量**。早期按行正则判，把 `skip: boolean` 这类形参
-// 与 `skip: ReadonlySet<string>` 这类解构默认值也判成跳过（dsh-dir-prep-organize/host.ts:1170、
-// dsh-ocr-review/lib/provider-projection.ts:244 都是假红）。跳过语义只存在于用例注册的实参里，
-// 所以这一条走 AST；其余几种是纯字形，留在逐行扫描。
+// `skip:` 选项只认**调用实参里的对象字面量**。按行正则判断会把函数形参、解构默认值中的
+// `skip:` 误判为跳过；跳过语义只存在于用例注册的实参里，因此这一条走 AST。其余几种形态属于
+// 逐行字形检查。
 
 import { walkAst } from "../ast-walk.ts";
 import { isRecord } from "../record.ts";

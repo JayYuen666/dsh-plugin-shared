@@ -59,13 +59,11 @@ function enabledOf(options: readonly SelectOption[]): EnabledOption[] {
  *  照旧拼引用会得到无效 IDREF（读屏静默丢弃）。非 bare 时还要按「Field 真的画了那个节点」判：
  *  Field 把空串与纯空白当成没给、不画 srOnly 节点，这里若只判 `!== undefined`，同样指向空处。
  *  两处判据必须同源，所以这里也走 `hasText`。
- * @param props - 字段属性
- * @param controlId - 控件 id
- * @param bare - 是否不画 Field 外壳
- *  第三个出口 `invalid` 按**文案**判（`hasText`），不能按 `errorId !== undefined` 推：bare 变体
- *  从不渲染错误节点，可这不代表字段一定有效——它的无效态只由调用方给的文案表达。
- *  旧实现判 `invalidText !== undefined`，于是传空串或纯空白的调用方会得到「读屏读不出错误、
- *  边框却标红」的控件（`Field` 已按 `hasText` 判、不画节点），两边各说一套。
+ *
+ *  `invalid` 按文案判，不能按 `errorId !== undefined` 推：bare 变体从不渲染错误节点，
+ *  这不代表字段一定有效；它的无效态只由调用方给的文案表达。旧实现判 `invalidText !== undefined`，
+ *  于是传空串或纯空白的调用方会得到「读屏读不出错误、边框却标红」的控件（`Field` 已按
+ *  `hasText` 判、不画节点），两边各说一套。
  * @param props - 字段属性
  * @param controlId - 控件 id
  * @param bare - 是否不画 Field 外壳
@@ -237,7 +235,7 @@ interface SelectKeyArgs {
  *  Escape 只在菜单开着时消费：收起态还 `stopPropagation`，会把这层 keydown 从外层对话框里
  *  一起吞掉——用户第一次按收起下拉、第二次却关不掉弹窗。开着时仍要拦下，否则外层 modal
  *  同一次按键会把两层一起关掉。
- * @param args - 按键事件与当前状态、四个动作回调
+ * @param args - 按键事件与当前状态、五个动作回调
  */
 function handleSelectKey(args: SelectKeyArgs): void {
   const { event, open, enabled, openMenu, move, selectActive, close, setActiveValue } = args;

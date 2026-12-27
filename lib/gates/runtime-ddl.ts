@@ -1,8 +1,7 @@
 // lib/gates/runtime-ddl.ts —— 运行期 DDL。
 //
-// 数据库只许「定义」：建表/改表/补列/加索引必须走显式迁移脚本，
-// 运行期代码里出现 DDL 就意味着升级顺序、回滚与旧库兼容都没有确定答案。
-// 零容忍：本仓的存量 DDL 已按用户口径搬进迁移入口。
+// 数据库结构变更必须通过显式迁移入口管理；运行期代码出现 DDL，会使升级顺序、回滚与旧库兼容
+// 缺少确定的处理路径。
 
 import { fixturesNote, splitFixtures, waiverUse, waivedNote } from "./exempt.ts";
 import { lineAtIndex, linesOf, stripComments } from "./text.ts";
@@ -104,7 +103,7 @@ export async function runRuntimeDdl(ctx: GateContext): Promise<GateResult> {
     ...(waived > 0 ? { waived } : {}),
     ...(fixtures.count > 0 ? { fixtures: fixtures.count } : {}),
   };
-  // 两条照会都只在确有发生时出现：零豁免的仓，report 与改动前逐字节相同。
+  // 豁免或夹具未发生时不追加相应说明。
   const notes = [
     ...(waived > 0 ? [waivedNote(waived)] : []),
     ...(fixtures.count > 0 ? [fixturesNote(fixtures.count)] : []),

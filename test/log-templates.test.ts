@@ -6,8 +6,7 @@
 // 而陈旧片段会继续把别的日志「认领」掉，等于把那条检查悄悄放宽。
 //
 // 扫描范围是 lib/ 整棵子树：build-*.mjs 的 console 是构建脚本的输出，不进插件记录清单；
-// 但 lib/card-ui/ 这类子目录里的运行期模块同样是随包发布的插件代码，漏扫等于把那批日志
-// 整段放行——早先只 readdir 顶层，lib/card-ui/*.ts 一条都没进过认领检查。
+// lib/card-ui/ 等嵌套目录同样包含随包发布的运行期模块，必须递归扫描。
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";

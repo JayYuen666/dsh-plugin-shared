@@ -494,7 +494,7 @@ export async function runSilentCatch(ctx: GateContext): Promise<GateResult> {
     skipped += outcome.skipped ? 1 : 0;
     unparsed += outcome.unparsed ? 1 : 0;
   }
-  // 两条照会都只在确有发生时出现：零豁免的仓，report 与改动前逐字节相同。
+  // 豁免或夹具未发生时不追加相应说明。
   const extraNotes = [
     ...(waived.count > 0 ? [waivedNote(waived.count)] : []),
     ...(fixtures.count > 0 ? [fixturesNote(fixtures.count)] : []),

@@ -688,7 +688,7 @@ export async function runDocs(ctx: GateContext): Promise<GateResult> {
   );
   const issues = perFile.flatMap((scan) => [...scan.issues]);
   const waived = perFile.reduce((total, scan) => total + scan.waived, 0);
-  // 文档引用 是报告门（图第 4 节）：文档链接问题要被人看到，但命令本身不因此失败。
+  // 文档引用是报告门：链接问题要被人看到，但命令本身不因此失败。
   // 两条照会都只在确有发生时出现：零豁免的仓，report 与改动前逐字节相同。
   const extraNotes = [
     ...(waived > 0 ? [waivedNote(waived)] : []),

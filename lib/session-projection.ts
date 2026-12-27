@@ -1,17 +1,15 @@
 // lib/session-projection.ts —— `ctx.sessionProjections` 新旧两代注册协议的判别件。
 //
-// 收编标准见 README「逐字相同是收录标准」：三个单元此前在 dsh-danger-guard 与
-// dsh-session-rescue 的 projection-reader 里逐字相同（md5 一致，含注释），判序
-// （先判 handle 后判 disposer）也逐字一致——判序是两份注释各自强调的承重点：把
-// 可调用性同时当成 handle 的排除条件时，一份「可调用 + 带 stateOf/dispose」的合成值
-// 会按旧协议（disposer）那一支处理，去调注册表上已弃用的双参 `stateOf(session, key)`，
-// 读错来源且不报错。
+// 收编时，danger-guard 与 session-rescue 的 projection-reader 中存在三份相同实现（含注释），
+// 判序均为先判断 handle、再判断 disposer。若把可调用性同时作为 handle 的排除条件，一份
+// 同时具有 `stateOf` / `dispose` 的可调用值可能按旧协议 disposer 处理，进而调用已弃用的
+// 双参 `stateOf(session, key)`，读错来源且不报错。
 //
-// 两仓的挂载主体（发布/撤下/卸载收尾）**不在**收编范围：danger-guard 全 fail-open
-// （register 抛错退回日志扫描），session-rescue 全 fail-fast（抛给调用方）——失败语义
-// 相反，正是收录标准点名的「留在原地」情形。
+// 两个历史消费方的挂载主体（发布、撤下与卸载收尾）不在收编范围：danger-guard 采用
+// fail-open 策略，注册失败后退回日志扫描；session-rescue 采用 fail-fast 策略，直接抛出。
+// 两者失败语义相反，因此保留在原模块。
 //
-// ⚠ 只经 `./tool` 取用，不进根 barrel：消费方只有两个，进 barrel 只会让其余运行期
+// ⚠ 只经 `./tool` 取用，不进根 barrel：收编时的消费方只有两个，进 barrel 只会让其余运行期
 // 消费方为它多一次导入。
 
 /** 新版注册的结果：可读、可释放。 */

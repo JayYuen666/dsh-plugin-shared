@@ -295,7 +295,7 @@ export async function runSecrets(ctx: GateContext): Promise<GateResult> {
   notes.push(
     `扫描 ${String(fixtures.kept.length)} 个文件（跟踪面 + 未忽略的未跟踪面）；运行期 .env* 以同一份清单为准`,
   );
-  // 两条照会都只在确有发生时出现：零豁免的仓，report 与改动前逐字节相同。
+  // 豁免或夹具未发生时不追加相应说明。
   if (waived > 0) {
     notes.push(waivedNote(waived));
   }

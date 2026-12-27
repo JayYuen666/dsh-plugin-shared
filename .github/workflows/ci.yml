@@ -25,9 +25,9 @@ permissions:
   contents: read
 # pnpm 取具体补丁版本而不是主版本 12：`version: 12` 让每次运行拿上游最新的 12.x，补丁差在安装树的
 # 解法上是可观察的行为差异（本族各仓 cordis.patch.yml 就记着 pnpm 某个小版本的 add 缺陷）。取值与
-# 伞根 packageManager 同源，也是各仓 lockfile 当期由之生成的那一枚。规则：九仓 CI 都在 workflow 级
-# env 里写这枚字面值；唯一例外是 dsh-lesson-loop，它的 package.json 自带 packageManager，由
-# pnpm/action-setup 自己读，再写 env 就成了两份唯一来源。
+# 伞根 packageManager 同源，也是各仓 lockfile 当期由之生成的那一枚。规则：各仓 CI 都在 workflow 级
+# env 里写这枚字面值，由 pnpm/action-setup 读取；不在各仓 package.json 里再写 packageManager，
+# 避免出现两处唯一来源。
 env:
   PNPM_VERSION: 12.30.1
 jobs:
@@ -81,7 +81,7 @@ jobs:
       # path.sep，注入 sep 只能测到纯字符串那半边，真实平台行为要在这台 runner 上才成立。
       # CI 走 `check:ci` 而不是 `check`：后者末尾的 `check:post` 里有一道 assembly-smoke，
       # 判据是「装配文件哈希 == 一次真实启动的记录」。真实启动要装 721M 的宿主（本机实测
-      # `npm install --ignore-scripts` 69s），十仓 × 三平台装不起，所以装配取证不进 CI，
+      # `npm install --ignore-scripts` 69s），各仓 × 三平台装不起，所以装配取证不进 CI，
       # 由人工 `node scripts/gates.mjs record --live` 在本机现取现写。CI 因此只跑到 test 为止；
       # 少跑的只有 assembly-smoke；coverage 由下一步单独跑 `--only coverage`，不再留给本地 `check`。
       - shell: bash

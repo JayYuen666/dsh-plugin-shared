@@ -122,7 +122,7 @@ export interface HostBuildOptions {
   /**
    * 是否连 `devDependencies` 一起外部化。缺省 false。
    *
-   * 缺省不外部化是八仓的实测形状：它们的宿主包同时写在 `peerDependencies` 与
+   * 缺省不外部化是各消费仓的实测形状：宿主包同时写在 `peerDependencies` 与
    * `devDependencies` 里，peer 一侧已覆盖对外部化的需要；把 dev 也计进来只会让「只在本仓
    * 编译期出现、运行期由打包器内联」的包意外留成裸 `require`。
    *

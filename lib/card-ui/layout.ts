@@ -48,7 +48,7 @@ export function CardForm(props: { children?: ReactNode | undefined }): ReactElem
  *  官方插件（`dsh-timeline`）的设置面同样用 `h2` 作小节标题，同档不构成跳级。宿主自己的设置面本来就
  *  混用到 `h4`，所以这里不引入可配置的层级——那样每个调用点都要自己猜上下文，跳级只会散得更开。
  *
- *  三个可选位（`hint` / `count` / `actions`）都用「说得出话」判空，而不是 `!== undefined`：
+ *  四个可选入参（`hint` / `count` / `toggle` / `actions`）都用「说得出话」判空，而不是 `!== undefined`：
  *  `t()` 缺键回的是键名（只有两条路径会给空串——注册表里显式写了 `""`，或调用方自己拼了空串），
  *  一旦哪天真给了空串，`!== undefined` 会画出一枚 20×4 的空胶囊、一个吃掉标题 8px 宽度的空动作位。
  */

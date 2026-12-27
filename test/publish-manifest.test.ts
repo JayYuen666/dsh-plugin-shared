@@ -216,7 +216,7 @@ describe("发布形态", () => {
   it("sideEffects 只把客户端 UMD 标成有副作用，其余产物照旧交给 tree shaking", async () => {
     // dist/client.js 不是 ES 模块：顶层直接调 window.__ModuleLoader__.load(...)。包级
     // `sideEffects: false` 会让打包器认为这个文件可以整份丢掉，而它一旦被丢，宿主模块表里
-    // 就没有这条客户端行，九个消费者的 require("@jayyuen66/dsh-plugin-shared/client") 全部
+    // 就没有这条客户端行，各消费方对 `@jayyuen66/dsh-plugin-shared/client` 的 require 全部
     // 失去供应、设置卡整块不激活（"missed the module table"）。所以清单必须专指这一个文件。
     const { manifest } = await readSurface();
 
@@ -385,7 +385,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "PTC 包的 peer 窗口应与宿主族同一条",
-    ).toBe("^0.4.0-alpha.2");
+    ).toBe("^0.4.0-rc.1");
     expect(
       manifest.peerDependenciesMeta?.["@deepseek-ai/dsh-tool-registry-ptc"]?.optional,
       "PTC 包不是所有 ./tool 消费方都需要的，peer 必须 optional",
@@ -393,7 +393,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.devDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "dev 线必须精确锁定 shared 自己编译用的那一版",
-    ).toBe("0.4.0-alpha.2");
+    ).toBe("0.4.0-rc.1");
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-executor-ptc"],
       "旧 PTC 包名不得残留：alpha.3 起 registry 不再发布它",
@@ -439,10 +439,10 @@ describe("宿主依赖的版本形状（升级保护）", () => {
   });
 
   it("peerDependencies 里的 dsh 家族写支持窗口范围，且与 engines.dsh 是同一条", async () => {
-    // peer 由宿主拿自己安装的那版去满足：钉成精确版本等于要求两者版本号完全相等，而滚动支持
-    // 窗口本来就含三个版本。宿主侧只在 manifest 没有 engines.dsh 时才读 peer（app-boot 的
-    // plugin-compatibility 里 engines.dsh 存在即独判），所以这一位是发布元数据的含义问题——
-    // 那就让它与真正起作用的那一条写成同一个范围，两处规则说的才是同一件事。
+    // peer 由宿主拿自己安装的那版去满足：钉成精确版本等于要求两者版本号完全相等；
+    // 滚动支持范围由宿主线规则统一生成。宿主侧只在 manifest 没有 engines.dsh 时才读 peer
+    // （app-boot 的 plugin-compatibility 里 engines.dsh 存在即独判），所以这一位是发布元数据的
+    // 含义问题——让它与真正起作用的那一条写成同一个范围，两处规则说的才是同一件事。
     const { manifest } = await readSurface();
     const bare = manifest.peerDependencies?.["@deepseek-ai/dsh"];
 
@@ -485,13 +485,13 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     ).toBe(true);
   });
 
-  it("cordis 的 peer 跟宿主 alpha 线写同一条窗口", async () => {
+  it("cordis 的 peer 跟宿主线写同一条窗口", async () => {
     // 单线 alpha 决策之后，cordis 由 `FAMILY_TARGETS` 逐枚给值、peer 走窗口规则；
     // 旧 rc 线的并集不再保留，否则对外窗口与安装器各说一套。
     const { manifest } = await readSurface();
 
     expect(manifest.peerDependencies?.["@deepseek-ai/cordis"], "cordis 的 peer 范围丢了窗口").toBe(
-      "^4.2.2-alpha.4",
+      "^4.3.0",
     );
     // dev 线要的是**精确**：范围操作符会让构建与测试对着一个会漂移的副本跑，而 peer 那一条
     // 承载的是对外声明的窗口，两者不是一个东西。宿主线发正式版后这一位不再带预发布尾巴。
@@ -503,9 +503,9 @@ describe("宿主依赖的版本形状（升级保护）", () => {
 });
 
 describe("模块与 exports 的一致性（新增/改名模块时的静默失败点）", () => {
-  it("运行期只保留 ./tool、./tool/gates 与 ./client 三条入口，构建期子路径逐条保留", async () => {
+  it("公开运行期入口收敛为 ./tool、./tool/gates 与 ./client，内部产物通配面与构建期子路径按用途保留", async () => {
     // 0.2.x 的 `./tool/<module>` 与 `./lib/<module>` 运行期别名已经删除：消费方统一
-    // `/tool` / `/client`。这里逐条钉住「删干净」与「构建期面还在」两件事，避免下一次
+    // `/tool` / `/client`。这里逐条钉住旧别名删除、内部通配面和构建期子路径仍在，避免下一次
     // 把某个模块又悄悄加回 manifest、或把 build-* 一起删掉。
     const { manifest } = await readSurface();
     const exports = manifest.exports ?? {};

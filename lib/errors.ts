@@ -1,25 +1,18 @@
 // lib/errors.ts —— 把 `unknown` 的错误归一成界面可显示的文本。
 //
-// 语义对齐官方 `@deepseek-ai/dsh-llm` 的 `errorChain`，但本地实现而不依赖它。
-// 不依赖的理由是实测的，不是偏好：本文件的调用点包含客户端部分，而宿主把 dsh-llm
-// 整包拖进浏览器产物时，rolldown 在 platform:"browser" 下即便强制 moduleSideEffects:false
-// 也仍是数百 KB 的浏览器产物（zod 与 schemastery 占其中大头），
-// 且残留一个浏览器解析不了的 node:module；改成动态 import 只是把它推迟成同样大的异步块。
-// 官方自己也不这么做——packages/client/* 对 dsh-llm 一律 import type，零值导入。
-//
-// 下面这几条**就是官方 `errorChain` 自己的语义**，本文件逐条对齐（packages/llm/llm/src/error.ts
-// 的同名函数，与这里的 render 逐行同构）。写成"相对『单层 message』多出的"会误导：读的人会
-// 以为上游缺这五条能力，于是既不查官方件，也不推动上游统一。
+// 本文件只依赖 `./record.ts` 的容错字段读取，不把 `@deepseek-ai/dsh-llm` 运行时实现带入客户端构建。
+// 语义参考官方 `errorChain`（`packages/llm/llm/src/error.ts`）：cause 链、AggregateError 成员、
+// 空 message 回退、跨 realm 错误字段读取和异常收口与该实现对应；帧数上限与字段容错是本模块增加的保护。
+// 下面几条是接口契约：
 //   1. cause 链：`new Error("外", { cause: inner })` 渲染成 "外: 内"；
 //   2. AggregateError 的成员以 `[e1; e2]` 附在 message 之后；
 //   3. message 为空串时回退 Error.name，否则界面只拿到一个空字符串；
 //   4. 非 Error 但带可读 message 属性的值取该属性，不靠 instanceof——跨 realm 的 Error
-//      正是这种形状，此时 instanceof 恒为 false。**这改变了跨 realm 的渲染**：
-//      另一个 realm 造的 Error 从 "Error: boom" 变成 "boom"。
+//      可能没有同一构造函数身份；
 //   5. 恶意的 getter 或 toString 抛错时改用占位文本，绝不把异常从这里抛出去。
 //
-// 收录依据：本仓多个包里逐字相同的 messageOf/errorText 各有一份实现。
-// 刻意不含三处行为不同的实现，它们的回退值就是各自语义，合并即改行为：
+// 收编时，多个调用仓各有一份相同的 messageOf/errorText。以下三个历史实现的回退行为不同；
+// 合并会改变各自语义，因此保留差异而不是统一成一个分支：
 //   quality-gate/host.ts 的 messageOf —— 非 Error 走 "unknown error"，不是 String(error)；
 //   ctx-observe/host.ts 的 describeError —— 多一层 try，防 String() 自己抛；
 //   session-rescue/host.ts 的 errorText —— 同名但读 message 的方式不同，不吃 instanceof。
@@ -58,8 +51,8 @@ interface RenderState {
 
 /** 帧标题：`message` 非空就用它，否则回退 `name`，两者都空再回退字面量。
  *
- *  三层而不是两层：子类把 `name` 置空、或运行时取不到 `name` 都很常见，只做
- *  「message 空 → name」会渲染出空串（或 "undefined"），正是文件头第 3 条要避免的形态。
+ * 三层而不是两层：子类把 `name` 置空、或运行时取不到 `name` 都很常见，只做
+ * 「message 空 → name」会渲染出空串或 "undefined"。
  *  `name` 不是字符串时同样走字面量——那时它已经是坏数据，不该被拼进界面文本。
  */
 function errorTitleOf(message: unknown, name: unknown): string {
@@ -81,10 +74,9 @@ function ownMessage(value: object): string | undefined {
 
 /** 把一个值读成 Error 帧；读不成（原始值、不带 message 的普通对象）时回 null，交给 `String()`。
  *
- *  **跨 realm 的 Error 也走这一支**（`instanceof` 恒为 false）：按「自有 message + 可选
- *  cause / errors」的形状认帧，而不是直接 `String()`。第 4 条语义之所以不在这里提前 return，
- *  是因为提前 return 会让第 1、2 条（cause 链、AggregateError 成员）在 vm / worker / iframe
- *  抛出的错误上整条失效——那恰好是第 4 条要覆盖的场景。
+ *  **跨 realm 的错误也走这一支**（构造函数身份可能不同）：按「自有 message + 可选
+ *  cause / errors」的形状认帧，而不是直接 `String()`。没有在识别出可读 message 后提前返回，
+ *  是为了让 cause 链和聚合成员在 vm / worker / iframe 抛出的错误上仍能展开。
  *
  *  识别门槛是「有可读标题或有聚合成员」：只看 cause 会让每个 `{ cause: x }` 形状的普通数据
  *  都被当成错误帧，从而改掉「普通对象按 String() 渲染」这条既有语义。

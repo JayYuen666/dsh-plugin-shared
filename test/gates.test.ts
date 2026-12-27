@@ -4,7 +4,7 @@
 // 每个门禁至少一组通过样本与一组该门独有的失败样本；断言里写死期望的条数、id 与文案，
 // 不从实现的门表或正则推导，这样实现与用例一起写错时才可能一起绿。
 // 类型检查/测试登记/全量测试/锁文件 的子进程用 mkdtemp 假仓 + 假可执行文件跑真 spawn：spawn 失败、exit 非 0、
-// 错误行解析三条分支都必须可达，不靠注入替身假装跑过。
+// 错误行解析等失败分支都必须可达，不靠注入替身假装跑过。
 import { describe, it, onTestFinished } from "vitest";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, utimes } from "node:fs/promises";
@@ -397,14 +397,14 @@ function summaryOf(
     functions: summaryMetric(functions),
     branches: summaryMetric(branches),
   };
-  // 新契约要求逐文件条目；覆盖率测试里的目标源码统一是 a.ts。
+  // 覆盖率摘要按文件提供条目；覆盖率测试的目标源码统一为 a.ts。
   return JSON.stringify({ total: metrics, "a.ts": metrics });
 }
 
-/** 四项都满时的读数行：三条用例共用同一份期望文本。 */
+/** 四项都满时的读数行：多个用例共用同一份期望文本。 */
 const FULL_READING = "四项读数：行 5/5、语句 5/5、函数 2/2、分支 4/4";
 
-/** 四项都满时的结论行：与读数行成对出现，同样三条用例共用。 */
+/** 四项都满时的结论行：与读数行成对出现，同样由多个用例共用。 */
 const FULL_NOTICE = "四项覆盖率均完整：100%";
 
 /** rolldown 的 parseAst 适配到引擎的窄接口。 */
@@ -1838,7 +1838,7 @@ describe("dep-cycles 依赖环", () => {
 
   it("只带走类型的互引不算环：类型边会被编译器擦掉", async () => {
     const root = await newRepo({
-      // 值边只有 a → c；另外三条全是类型边，若把类型边当模块边就会造出 a ↔ c 的假环。
+      // 值边只有 a → c，其余都是类型边；若把类型边当模块边，就会造出 a ↔ c 的假环。
       "a.ts":
         'import type { B } from "./b.ts";\nimport { c } from "./c.ts";\nexport const a: B = c;\n',
       "b.ts": 'import type { A } from "./a.ts";\nexport type B = A | 1;\n',

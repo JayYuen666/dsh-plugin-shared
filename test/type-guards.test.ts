@@ -48,7 +48,7 @@ export const rejectsMissingLocale = messagesFor({ zh: { a: "你好" } }, "en");
 // 可能是 undefined，setField 也不接受与字段值域不符的值。这两条一起钉住——
 // 只钉一条的话，把 touched 改回 Draft（谎称满的）仍会有一条通过。
 //
-// 正向那一侧不在这里写：test/card-draft.test.ts 的八条行为用例都是正向的。
+// 正向那一侧不在这里写：test/card-draft.test.ts 的草稿行为用例覆盖这些分支。
 declare const draft: CardDraft<{ port: number }>;
 
 // 放在函数体里而不是模块顶层：顶层 export const 会被真的求值（happy-dom 里 `draft` 是

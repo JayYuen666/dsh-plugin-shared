@@ -14,7 +14,7 @@ import {
 } from "../lib/tool-browser.ts";
 
 describe("工具侧单一入口", () => {
-  it("node 入口聚合 21 个工具模块", () => {
+  it("node 入口聚合工具侧模块", () => {
     expect(clampInt(9, 0, 3, 0)).toBe(3);
     expect(truncateCodePoints("😀x", 1)).toBe("😀");
     expect(isRecord({})).toBe(true);

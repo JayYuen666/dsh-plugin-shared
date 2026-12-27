@@ -1,6 +1,6 @@
 // test/tool-events.test.ts —— tool 事件流记录单测。
-// 约定与 quality-gate collectEdits / danger-guard scanToolCalls+resolveResultLedger
-// 对齐（callId 串联、arguments 双形态、view 只读语义）。
+// 收编前的历史调用仓 quality-gate、danger-guard 分别有编辑收集与工具调用台账实现；
+// 当前共享模块保留 callId 串联、arguments 双形态和只读 view 语义。
 //
 // 事件一律经 ./fixtures/events.ts 的构造器产出：生产代码绑官方 SessionEvent 后，事件必填
 // 位与 ToolCallId/MessageId/SessionSeq 这些官方标识类型都得补齐。类型声明里不可表示的畸形形状（缺 callId、
@@ -871,8 +871,8 @@ describe("规模面：万级事件流", () => {
 
   it("逐项同解：两张表行数、串联键与事件位都不随规模改做法", () => {
     // 这条不是计时断言（那会变成 flaky），而是**规模下的等价性**：扫描器每条事件只读
-    // 一遍常数次，两张表各自有序、seq 就是事件位。消费方（quality-gate 的 collectEdits、
-    // danger-guard 的记录折叠）在长会话上跑的就是这条路径，行为不能因为事件多就变。
+    // 一遍常数次，两张表各自有序、seq 就是事件位。收编前历史调用仓的编辑收集与工具台账
+    // 跑在长会话上；当前共享实现也必须保持这一复杂度和事件顺序。
     const evs: SessionEvent[] = [];
     for (let i = 0; i < SCALE; i += 1) {
       const id = `c${String(i)}`;

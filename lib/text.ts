@@ -4,8 +4,8 @@
 // 高代理在 UTF-8 编码时变 U+FFFD，或使后续 Messages 请求整体失败（上游同一缺陷即
 // 触发本模块的统一）。凡是"切完还会进会话日志"的自制截断点一律统一到这里。
 //
-// 消费方清单（谁在截断、为什么必须统一到这里；调用点变了要同步这里，核对命令是
-// `rg -n "truncate(Start|End|CodePoints)"`，在九个消费仓里各跑一次）：
+// 收编时的消费方清单（谁在截断、为什么必须统一到这里；后续调用点变化时同步这里，
+// 核对命令是 `rg -n "truncate(Start|End|CodePoints)"`，在仍使用该工具的消费仓里运行）：
 //   - ocr-review/lib/output-file.ts —— `failureDetail` 的头尾两处截断、`echoRaw` 一处；
 //   - ocr-review/host.ts —— `runCollect` 的 output 一处；
 //   - ocr-review/lib/parse.ts —— analysis Markdown 与 projectSummary 的头部截断；

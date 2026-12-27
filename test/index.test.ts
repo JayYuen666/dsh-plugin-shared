@@ -75,7 +75,7 @@ const BARREL_EXEMPT = new Set([
   // Typert 客户端读取器的公共骨架：类型面引用 typert-protocol，根 barrel 的消费方不都需要
   // 这枚值面，不该被 barrel 逼着解析它。
   "typert-client.ts",
-  // sessionProjections 注册协议判别件：消费方只有两个，进 barrel 只会多一次导入。
+  // sessionProjections 注册协议判别件不属于根 barrel 面向的通用导出面，按需通过子路径取用。
   "session-projection.ts",
   // 限时竞速骨架：消费方按子路径取用（客户端内联 / 宿主外置两种取法）。
   "with-timeout.ts",

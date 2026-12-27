@@ -1,7 +1,7 @@
 // card-ui/draft：设置卡的草稿层状态机。
 //
-// 每张带表单的设置卡都在写同一段：`touched` 记录用户改过的字段、`eff` 让输入框优先读
-// 草稿、`setField` 写入、`discard` 清空并把越界红框一起复位。七份逐字副本的差别只有
+// 收编时各设置卡都在写同一段：`touched` 记录用户改过的字段、`eff` 让输入框优先读
+// 草稿、`setField` 写入、`discard` 清空并把越界红框一起复位。各副本的差别只有
 // 「值要不要先过 schema 收窄」与「清空时要不要顺带清错误条」两处，因此收成一个 hook，
 // 两处差异走 options，而不是让每个仓各留一份。
 //
@@ -72,7 +72,7 @@ export interface CardDraft<Draft extends Record<string, unknown> = Record<string
  *
  * @param value - 当前已提交快照（`touched` 未命中的字段从这里读）
  * @param options - 收窄函数与丢弃时的额外清理
- * @returns 草稿状态、派生值与三个出口
+ * @returns 草稿状态、派生值与写入、清理操作
  */
 export function useCardDraft<Draft extends Record<string, unknown> = Record<string, unknown>>(
   value: object,

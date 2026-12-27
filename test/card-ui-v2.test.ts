@@ -987,7 +987,7 @@ describe("分段页签", () => {
   });
 
   it("选项标签为空时补 aria-label=值，不给读屏留一颗没有名字的按钮", () => {
-    // 空 label 的按钮在 axe 里是 button-name critical：读屏只念「按钮」。九仓的标签来自
+    // 空 label 的按钮在 axe 里是 button-name critical：读屏只念「按钮」。消费方的标签来自
     // 宿主 locale（缺键回 key 本身），当前触发不到；这里是防「上游给空串」的防线。
     const html = markup(
       createElement(Segmented, {

@@ -1,10 +1,9 @@
 // lib/remote-marker.ts —— 标准装饰器的**程序化调用**：把 `@Remote("x")` 的标记打到类原型上，
 // 源码因此不必引装饰器语法，消费方的构建与测试两条流水线都不必挂装饰器降级插件。
 //
-// 为什么值得单点定义：`markRemote` 此前在五个仓各有一份逐字或近逐字副本（剥注释后 md5 相同）。
-// dsh-lesson-loop / dsh-scrapling / dsh-dir-prep-organize / dsh-session-rescue / dsh-ocr-review
-// 都改从这里取用，dsh-quality-gate 现在也走这一份；dsh-danger-guard / dsh-rtk / dsh-zvec-grep
-// 走真装饰器语法（build-host 的 decorator-lowering 流水线）。五份历史副本只剩这里一份。
+// 收编时，多个消费仓存在逐字或近似相同的 `markRemote` 副本：部分实现采用程序化调用，
+// 部分采用装饰器语法。本模块统一程序化调用路径；历史包名与当时的接入方式仅用于说明来源，
+// 不代表当前依赖关系。
 //
 // 为什么是程序化调用而不是装饰器语法：`@Remote` 的全部作用就是往类原型写一枚描述符，而标准
 // 装饰器语法需要一条 tsc 降级流水线（每个文件一次 tsc 子进程）。走程序化调用的消费方不需要

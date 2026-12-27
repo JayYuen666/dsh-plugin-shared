@@ -1,6 +1,6 @@
 // lib/gates/files.ts —— 仓库文件清单与读写。
 //
-// 清单优先用 `git ls-files`（十仓都是独立 git 仓）：`--cached` 收已跟踪面，`--others --exclude-standard`
+// 清单优先用 `git ls-files`（接入仓库都是独立 git 仓）：`--cached` 收已跟踪面，`--others --exclude-standard`
 // 收「还没 git add、但也没被 .gitignore 忽略」的新文件。少了后一半，一个刚写坏的文件在 add 之前
 // 不进任何门的扫描面——那正是最该被拦下的时刻。
 // 没有 .git 时（verify:published 的 git archive 导出面、/tmp 夹具）退回递归遍历。

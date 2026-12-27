@@ -114,13 +114,6 @@ function fileOfLine(repoRoot: string, line: string): string | null {
 /** 脚本里出现的仓内 JS 包装器（rtk 的 test 是 node scripts/run-tests.mjs run --coverage 那种）。 */
 const SCRIPT_PATH = /(?:^|\s)(?<path>[\w./-]+\.(?:mjs|cjs|js))(?=\s|$)/gu;
 
-/**
- * 脚本是否最终走到 vitest：直接含 vitest，或把测试交给一个仓内包装器而该包装器里出现
- * vitest。后者不是猜——读的是那份文件本身（rtk 的包装器内部 spawn vitest）。
- * @param script - package.json 里的脚本正文
- * @param readFile - 读仓内文件（不存在时抛）
- * @returns 是否在 vitest 聚合面上
- */
 /** 一个测试脚本的扫描结果：是否走 vitest，以及哪些包装器读不到。 */
 interface ScriptScan {
   readonly vitest: boolean;

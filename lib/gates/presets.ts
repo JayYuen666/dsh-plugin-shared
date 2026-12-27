@@ -1,7 +1,7 @@
 // lib/gates/presets.ts —— 已实测的外部检查器声明（便利层，非必需）。
 //
-// 引擎只认 CheckSpec：命令、参数、认领面、探针全由仓入口注入，引擎里不出现语言名。这里把本栈
-// 十仓真正在用的那几个检查器固化成工厂函数——省得每个仓各写一份、抄错一个正则就让门禁静默变绿。
+// 引擎只认 CheckSpec：命令、参数、认领面、探针全由仓入口注入，引擎里不出现语言名。这里把各接入仓
+// 实际使用的检查器固化成工厂函数，避免每个仓重复编写，或因正则错误导致门禁静默变绿。
 // 每一条都亲自跑过正负样本（回执逐条记在 CHANGELOG 的取证段），被实测推翻过的写法都留在注释里：
 // oxlint 默认只给 warning，必须 --deny-warnings；oxfmt 的语法错误是退 2 且只给一段 `,-[path:line:col]`
 // 框；markdownlint 的逐条诊断走 stderr、`Finding:` 只是回显参数；SVG 校验器遇到不存在的路径必须判红；
@@ -423,7 +423,7 @@ export function presetTsc(configFile: string, options: PresetOptions = {}): Chec
 /**
  * ruff check：Python 静态检查。空目录退 0，所以候选数为 0 时必须由引擎判「不适用」。
  * `-v` 是为了拿到 `Checked N files` 这条正相证据——没有它，干净退 0 与「一个文件都没读」长得一样。
- * @param launcher - 相对仓根的 Python 启动器（本栈是 `py-launcher.mjs`）
+ * @param launcher - 调用仓的 Python 启动器路径
  * @param options - 认领面覆盖项
  * @returns 检查器声明
  */

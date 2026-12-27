@@ -80,7 +80,7 @@ describe("svglint 替代预设", () => {
     }
   });
 
-  it("不存在的 SVG 路径退出 1，不再出现历史版本的零退出假绿", async () => {
+  it("不存在的 SVG 路径退出 1，不能以零退出误报通过", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), TEMP_PREFIX));
 
     try {

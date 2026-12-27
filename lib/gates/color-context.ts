@@ -431,8 +431,6 @@ function propertyBeforeNested(text: string): string {
   return propertyBefore(text.replaceAll(/\$\{|`/gu, " "));
 }
 
-/** 文本里是否有未闭合的调用括号：函数参数里的三元 / 拼接不能把外层
- *  样式属性当成颜色宿主。字符串里的括号不参与。 */
 /** 文本末尾是否还在一个未闭合的 JSX 开始标签里。函数调用参数里的 JSX
  *  不能因为外层 `render(` 的括号把 style / className 属性值挡住；标签名后
  *  的泛型实参 `<Props>` 不能当成标签结束。 */

@@ -255,7 +255,7 @@ export function definePackageConfig(options: PackageVitestOptions): PackageConfi
   // 统计范围 = 本包声明的模式 + 全源码模式。各仓的 coverageInclude 仍然保留为
   // 「显式强调项」（例如 host.ts / src 下的运行时面），但不再是分母上限：
   // 用户选择的验收口径是「仓内全部非测试 TS 源码」，排除项统一由
-  // COVERAGE_EXCLUDES 表达，避免十个仓各写一份 include 时继续漏文件。
+  // COVERAGE_EXCLUDES 表达，避免各仓各写一份 include 时继续漏文件。
   const effectiveInclude = [...new Set([...coverageInclude, COVERAGE_ALL_SOURCE])];
   // 统计范围塌成空集/缺件时汇总里没有测量对象，vitest 对此不报错，只能在这里拦。
   if (coverageInclude.length === 0 || coverageInclude.some((entry) => entry.trim().length === 0)) {

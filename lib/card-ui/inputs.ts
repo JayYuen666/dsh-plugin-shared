@@ -82,7 +82,7 @@ interface ErrorWiring {
  *    画不画，拼出来就是一条指向不存在节点的 IDREF——读屏会静默丢弃，而 `aria-invalid`
  *    已经在说「这里没有错」，两者自相矛盾。
  *
- * 四个出口（`invalidText` / `errorId` / `aria-invalid` / `aria-errormessage` /
+ * 五个出口（`invalidText` / `errorId` / `aria-invalid` / `aria-errormessage` /
  * `aria-describedby`）必须一起走，不能各判各的：旧实现里 ToggleField / ToggleCell 用
  * `hasText(props.invalidText)` 判、NumberField 另用 `showError` 判，于是同一个组件族在
  * 「什么时候有错误」上给出两种答案。`aria-errormessage` 与 `aria-describedby` 都挂是
