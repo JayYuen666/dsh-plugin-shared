@@ -14,7 +14,7 @@ import {
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 // shellcheck-wasm 在 Windows 上会初始化成功却返回空扫描（适配器自检已把它判成
-// 检查器未工作）。Windows 不执行 POSIX shell，`.sh` 面由 ubuntu / macos 两条腿覆盖；
+// 检查器未工作）。Windows 不执行 POSIX shell，`.sh` 面由 ubuntu 腿覆盖（macOS 由本地验证）；
 // Windows 不启用 shellcheck，`.github/scripts/npm-token.sh` 在所有平台统一登记为
 // unchecked（摘要表是单份，按平台增删条目会让另一平台判成 stale）。
 const isWindows = process.platform === "win32";
@@ -88,7 +88,7 @@ process.exitCode = await gatesCli({
     {
       pattern: ".github/scripts/npm-token.sh",
       checkedBy:
-        "ubuntu / macos CI 的 shellcheck 门 + 本引擎的摘要锁（.gates/baseline.json 的 unchecked 表）",
+        "ubuntu CI 的 shellcheck 门（macOS 由本地验证） + 本引擎的摘要锁（.gates/baseline.json 的 unchecked 表）",
       reason:
         "shellcheck-wasm 在 win32 上返回空扫描（适配器自检判检查器未工作）；Windows 不执行 POSIX shell，该文件由 POSIX 平台覆盖。摘要在所有平台一致，字节一变即红",
     },

@@ -1,7 +1,7 @@
 // test/card-apply.test.ts —— 客户端卡片 apply 幂等保护单测。
 
 import { afterEach, describe, expect, it } from "vitest";
-import { Context } from "@deepseek-ai/cordis";
+import { Context, FiberError } from "@deepseek-ai/cordis";
 import { claimApply } from "../lib/card-apply.ts";
 import type { CardApplyCtx } from "../lib/card-apply.ts";
 
@@ -563,7 +563,7 @@ describe("claimApply + 真实 Cordis 生命周期", () => {
     clearFlag(flag);
     const ctx = new Context();
     let attempts = 0;
-    const fiber = ctx.plugin({
+    const fiber = ctx.use({
       name: "card-apply-probe",
       apply(inner: Context): void {
         attempts += 1;
@@ -592,11 +592,11 @@ describe("claimApply + 真实 Cordis 生命周期", () => {
     expect(Object.hasOwn(globalThis, flag)).toBe(false);
   });
 
-  it("已卸载 ctx 上 claimApply 抛 INACTIVE_EFFECT，且不留下占位", async () => {
+  it("已卸载 ctx 上 claimApply 抛 FiberError(NOT_LIVE)，且不留下占位", async () => {
     const flag = "__cordisDisposedCtx";
     clearFlag(flag);
     const ctx = new Context();
-    const fiber = ctx.plugin({
+    const fiber = ctx.use({
       name: "card-apply-disposed-probe",
       apply(): void {
         // 这个插件自身不做 claim；下面用它的 ctx 在 dispose 之后直接调用。
@@ -605,9 +605,15 @@ describe("claimApply + 真实 Cordis 生命周期", () => {
     await fiber.await();
     await fiber.dispose();
 
-    expect(() => claimApply(fiber.ctx, flag, "probe: disposed")).toThrow(
-      /INACTIVE_EFFECT|inactive/iu,
-    );
+    let thrown: unknown;
+    try {
+      claimApply(fiber.ctx, flag, "probe: disposed");
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(FiberError.is(thrown)).toBe(true);
+    expect((thrown as FiberError).code).toBe("NOT_LIVE");
     // claim 先写 token，ctx.effect 抛错后 catch 回滚：不能留下一个无人清理的占位。
     expect(Object.hasOwn(globalThis, flag)).toBe(false);
   });

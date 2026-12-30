@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.11
+
+### 宿主线切到 dsh 0.4.1-alpha.1
+
+#### Changed
+
+- **宿主契约前移到 `0.4.1-alpha.1`。** `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 窗口统一为 `^0.4.1-alpha.1`，精确开发钉版同步到 `0.4.1-alpha.1`；运行期依赖 `@deepseek-ai/dsh-fs-patch` 同到 `0.4.1-alpha.1`；`@deepseek-ai/cordis` 的开发钉版与 peer 窗口改为 `4.3.1-alpha.1` / `^4.3.1-alpha.1`。`pnpm-workspace.yaml`、`pnpm-lock.yaml` 与 `.gates/baseline.json` 随根真源重新投影。
+- **适配 Cordis 生命周期错误。** `test/card-apply.test.ts` 的插件装载改用 `ctx.use`，已卸载上下文上的预期改为 `FiberError.is(...)` 且 `code` 为 `NOT_LIVE`；共享仓生产源码只使用 `ctx.effect`、`ctx.get` 等稳定接口，无需功能性修改。宿主 `0.4.1-alpha.1` 升级指南涉及的 `ctx.bail` / `ctx.serial` 监听器返回值、`CordisError`、`INACTIVE_EFFECT`、`fiber.uid`、`assertActive` 等 API 在共享仓源码中均无命中。
+- **文档与测试期望同步。** 两份 README 的 dsh 徽章、支持窗口与依赖边界说明改到 `0.4.1-alpha.1`；`test/publish-manifest.test.ts` 的 peer/dev/cordis 断言与 `test/text.test.ts` 的基线说明同步。`lib/tool-events.ts` 的宿主窗口注释更新；公开导出面与子路径形状不变。
+- **修复 minimatch 安全告警的 override 与 CI 矩阵。** 根真源的 `minimatch` override 从 `11.0.23` 抬到 `11.0.31`（GHSA-p9q2-3w37-w9wr 的最低修复版本为 `11.0.25`），本仓 `pnpm-workspace.yaml`、`pnpm-lock.yaml` 与 `.gates/baseline.json` 随根真源同步；`ci.yml` 移除 `macos-15` 矩阵格，CI 只保留 ubuntu 与 windows，macOS 由本地验证，两份 README 与门禁注释同步。
+
 ## 0.3.10
 
 ### 宿主线切到 dsh 0.4.0-rc.1
