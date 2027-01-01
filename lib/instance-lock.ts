@@ -12,10 +12,10 @@
 //
 // 为什么是「抢一把私有服务名」而不是「先看有没有同名工具就让路」：同名不等于同一个插件写的
 // ——别的插件也可能注册同名 section 或遮蔽 `bash`；而这把锁的键是**只有本包会用的名字**，
-// 不会把别人的注册误判成自己，且它天然随 fiber 卸载释放（`reflect.provide` 的 disposer 归
+// 不会把别人的注册误判成自己，且它天然随 fiber 卸载释放（`provide` 的 disposer 归
 // 调用方 fiber 所有），不需要另写回收逻辑。
 //
-// 判据边界（都实测过）：① `reflect.provide` 对同一作用域的重复名字是在 effect 工厂里**同步**
+// 判据边界（都实测过）：① `provide` 对同一作用域的重复名字是在 effect 工厂里**同步**
 // 抛错，所以 try/catch 能就地接住；② 接住之后同一 fiber 仍能继续注册别的服务，fiber 不会因此
 // 落 failed；③ `ctx.get(锁名)` 在释放后回 `undefined`，所以卸载后下一次装配能重新抢到。
 //
@@ -29,18 +29,44 @@
 // dispose 之后再来释放的竞态，而那时锁本来就已随作用域消失。这条隐式契约若随宿主版本失效，症状是
 // 「装了但不工作」，故记在这里，不要去猜。
 //
-// 调用侧有一条容易写错的地方：**`reflect` 要整个传进来，不要再包一层
-// `{ provide: (n, v) => ctx.reflect.provide(n, v) }`**。包出来的箭头恒是函数，于是「这台上下文
-// 根本没有注册口」这一档（单测替身、精简宿主）会被伪装成「有注册口但 provide 抛错」，让路判据
-// 当场误判成「已有一份在册」而把整份插件关掉。缺注册口的判定归 `claimInstance` 自己做
-// （按 `typeof provide !== "function"` 放行）。
+// 调用侧有一条容易写错的地方：注册口（`provide` / symbol host / 旧 `reflect`）由
+// `claimInstance` 自己按 `typeof ... === "function"` 探测；不要在调用方包一层恒存在的箭头。
+// 否则「这台上下文根本没有注册口」这一档（单测替身、精简宿主）会被伪装成「有注册口但 provide
+// 抛错」，让路判据当场误判成「已有一份在册」而把整份插件关掉。
 //
 // 只经 `./tool` barrel 取用（构建期解析为 `./internal/tool/instance-lock`），不进根 barrel：进 barrel 会让每个消费方都为这把锁多一次
 // 导入，而它只有宿主侧 `apply` 用得到（`BARREL_EXEMPT` 与 build-host.mjs 的 entries 各登记一份）。
 
 import { errorText } from "./errors.ts";
 
-/** 抢锁需要的最小上下文面：读服务的 `get` + 注册服务的 `reflect.provide`。 */
+/** Cordis 服务注册表的全局符号键（与 `Context.services` 同值，避免把 cordis 引入运行期依赖）。 */
+const CORDIS_SERVICES = Symbol.for("cordis.services");
+
+function isServiceRegistry(
+  value: unknown,
+): value is { readonly provide: (name: string, value?: unknown) => unknown } {
+  if ((typeof value !== "object" || value === null) && typeof value !== "function") {
+    return false;
+  }
+  return typeof Reflect.get(value, "provide") === "function";
+}
+
+/**
+ * 判断上下文是否具备 Cordis alpha.1+ 官方 `Service` 构造所需的服务注册表宿主。
+ *
+ * `Service` 子类构造时直接读 `ctx[Context.services].provide`（符号键与 `Symbol.for("cordis.services")`
+ * 相同）；只探测旧 `ctx.reflect` 别名会在 alpha.2 的替身上放行、随后在构造里抛 TypeError。
+ * @param ctx - 待探测的上下文值（可缺席）
+ * @returns 是否存在可调用的服务注册表 `provide`
+ */
+export function hasCordisServiceRegistry(ctx: unknown): boolean {
+  if ((typeof ctx !== "object" || ctx === null) && typeof ctx !== "function") {
+    return false;
+  }
+  return isServiceRegistry(Reflect.get(ctx, CORDIS_SERVICES));
+}
+
+/** 抢锁需要的最小上下文面：读服务的 `get` + 注册服务的 `provide`。 */
 export interface InstanceLockContext {
   /**
    * 官方 `Context["get"]`：服务不存在时回 `undefined`，不抛。
@@ -49,9 +75,10 @@ export interface InstanceLockContext {
    * 调用前还有一层 `typeof` 探测，见 `readService`。
    */
   readonly get?: ((name: string) => unknown) | undefined;
+  /** 官方 `Context["provide"]`（由服务注册表混入的公开注册口）。 */
+  readonly provide?: ((name: string, value?: unknown) => unknown) | undefined;
   /**
-   * 官方 `Context["reflect"]`。写成可选：替身上下文未必给注册口，而「没有注册口」是能力缺席
-   * 而不是重复装载 —— 那一档必须放行（拦下来等于把插件关掉）。
+   * 旧版 `Context["reflect"]` 兼容别名；alpha.1 起标记为 deprecated，仅作无公开注册口时的兜底。
    */
   readonly reflect?:
     | { readonly provide?: ((name: string, value?: unknown) => unknown) | undefined }
@@ -114,9 +141,35 @@ function thrownTextOf(value: unknown): string {
 }
 
 /**
+ * 尝试用当前上下文可用的注册口写入锁服务。
+ * @param ctx - 宿主上下文
+ * @param key - 锁服务名
+ * @returns 是否找到并调用了注册口
+ */
+function provideLock(ctx: InstanceLockContext, key: string): boolean {
+  // 优先走 alpha.1+ 的公开注册口 ctx.provide；其次 symbol host；旧 reflect 别名只做兼容兜底。
+  // 每一支都保持成员调用（不先解构再裸调），否则会丢服务注册表的接收者。
+  if (typeof ctx.provide === "function") {
+    ctx.provide(key, {});
+    return true;
+  }
+  const services: unknown = Reflect.get(ctx, CORDIS_SERVICES);
+  if (isServiceRegistry(services)) {
+    services.provide(key, {});
+    return true;
+  }
+  const registry = ctx.reflect;
+  if (registry !== undefined && typeof registry.provide === "function") {
+    registry.provide(key, {});
+    return true;
+  }
+  return false;
+}
+
+/**
  * 尝试成为本作用域里的唯一实例。
  *
- * @param ctx - 宿主上下文（只用到 `get` 与 `reflect.provide` 两位）
+ * @param ctx - 宿主上下文（用到 `get` 与可用注册口）
  * @param key - 只有本包会用的私有服务名；同一个 ctx 上用不同键抢锁互不影响
  * @returns true = 抢到（可以去注册）；false = 已有一份在册（本次装配应安静让路）
  */
@@ -125,19 +178,19 @@ export function claimInstance(ctx: InstanceLockContext, key: string): boolean {
   if (readService(ctx, key) !== undefined) {
     return false;
   }
-  const registry = ctx.reflect;
-  // 没有注册口 = 这个上下文不提供该能力（替身 / 精简宿主）。此时无从判断是否重复，
-  // 按「能力缺席不拦功能」放行 —— 与各 installer 对 `reflect.provide` 缺席的处理同档。
-  if (registry === undefined || typeof registry.provide !== "function") {
-    return true;
-  }
+  let handled: boolean;
   let failure: unknown;
   try {
-    // 成员调用而不是先取出函数：cordis 的 reflect 是对象方法，取出来会丢 `this`。
-    registry.provide(key, {});
+    handled = provideLock(ctx, key);
   } catch (error) {
     // gates-allow: catch 只记录失败值，下方按是否重复注册统一上抛或让路
     failure = error;
+    handled = true;
+  }
+  // 没有注册口 = 这个上下文不提供该能力（替身 / 精简宿主）。此时无从判断是否重复，
+  // 按「能力缺席不拦功能」放行 —— 与各 installer 对注册口缺席的处理同档。
+  if (!handled) {
+    return true;
   }
   if (failure === undefined) {
     return true;

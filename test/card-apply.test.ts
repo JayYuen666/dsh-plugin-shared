@@ -576,13 +576,13 @@ describe("claimApply + 真实 Cordis 生命周期", () => {
       },
     });
 
-    await expect(fiber.await()).rejects.toThrow("mount step failed");
+    await expect(Promise.resolve(fiber)).rejects.toThrow("mount step failed");
     // Cordis 的 _unload 已经跑过 claim 的 disposer：占位必须精确回到缺席，
     // 而不是把 undefined 键留下来（下一句同时钉住 hasOwn 与值）。
     expect(Object.hasOwn(globalThis, flag)).toBe(false);
 
     await fiber.update(undefined, true);
-    await fiber.await();
+    await fiber;
 
     expect(attempts).toBe(2);
     expect(Object.getOwnPropertyDescriptor(globalThis, flag)?.value).toBeTypeOf("symbol");
@@ -602,7 +602,7 @@ describe("claimApply + 真实 Cordis 生命周期", () => {
         // 这个插件自身不做 claim；下面用它的 ctx 在 dispose 之后直接调用。
       },
     });
-    await fiber.await();
+    await fiber;
     await fiber.dispose();
 
     let thrown: unknown;

@@ -1,8 +1,8 @@
 // lib/code-points.ts —— 代理对安全的**码点**截断。
 //
-// 为什么从 `text.ts` 拆出来：`text.ts` 值导入 `@deepseek-ai/dsh-output-retention`（宿主 peer），
+// 为什么从 `text.ts` 拆出来：`text.ts` 值导入 `@deepseek-ai/dsh-output-retention`（普通依赖），
 // 而 `truncateCodePoints` 本身是零依赖纯函数。工具侧单一 `./tool` 在浏览器条件下只取纯件，
-// 若它继续住在 `text.ts`，客户端构建会顺着 import 把宿主 peer 拖进 bundle。
+// 若它继续住在 `text.ts`，客户端构建会顺着 import 把该依赖拖进 bundle。
 //
 // 码点口径（不是 UTF-16 码元）：emoji 与组合字符各算一个，适合「给模板留 N 个字」这类语义。
 // `truncateEnd` / `truncateStart` 仍在 `text.ts`，它们按码元切并依赖官方前切件。

@@ -6,7 +6,7 @@
 // 挂载缓存语义（命名空间缺失时清不清缓存两派并存）——是各仓的领域判断，留在原地。
 // `parseOrThrow` 也已收编：它原来绑定 zod（`z.prettifyError`），现在把 describe 作为
 // 参数注入，本包因此仍然不新增 zod 依赖面。`remoteMounterOf` 是同一段
-// 「try 读 remote → 判形状」的一段样板，各消费仓共用；strict 显式传入，不替调用方决定缓存语义。
+// 「try 读 remote → 判形状」的一段样板，各消费仓共用。
 //
 // ⚠ 只经 `./client` 取用，**不进根 barrel**：本模块的类型面引用
 // `@deepseek-ai/dsh-typert-protocol`（InvocationDescriptor），而根 barrel 的消费方不都需要
@@ -16,7 +16,7 @@ import { isRecord } from "./record.ts";
 
 /** 卡片所在宿主上下文里，读取器用到的那一位：显式读取一个可选服务。 */
 export interface RemoteHost {
-  get?: (name: string, strict?: boolean) => unknown;
+  get?: (name: string) => unknown;
 }
 
 /** 官方网关的客户端宿主服务：读取器只用 `$mount` 一位（挂载一枚手写贡献）。 */
@@ -44,26 +44,22 @@ export const isRemoteMounter = (value: unknown): value is RemoteMounter => {
 
 /** 读取 `remote` 服务：任何读取异常都折成「没有远程通道」，不打断卡片装配。 */
 export interface RemoteReaderContext extends RemoteHost {
-  readonly get?: (name: string, strict?: boolean) => unknown;
+  readonly get?: (name: string) => unknown;
 }
 
 /**
  * 从宿主上下文里取远程通道；缺席、形状不符、读取抛错都回 undefined。
  *
- * `strict` 显式传入而不是写死：`strict = false` 让服务在提供者 fiber 就绪前也可读
- *（设置卡可能在 fiber 就绪前挂上，不传 false 时 `ctx.get("remote")` 会回 undefined，
- * 卡片看起来像插件没装）；而有的仓刻意要 strict 默认值，收编不能替它们改语义。
+ * `ctx.get(name)` 不再接受第二个参数：alpha.1 起查找可见性跟随提供方 fiber 就绪状态
+ * 与调用方 inject，旧的 `strict=false` 提前读取语义已移除。调用方必须在每次需要时
+ * 重新读取，不能把首次读到 undefined 的结果缓存成永久缺席。
  * @param ctx - 宿主上下文（可缺席）
- * @param strict - 是否只取「提供者当前 active」的实现
  * @returns 可用的远程通道，或 undefined
  */
-export function remoteMounterOf(
-  ctx: RemoteReaderContext | undefined,
-  strict = false,
-): RemoteMounter | undefined {
+export function remoteMounterOf(ctx: RemoteReaderContext | undefined): RemoteMounter | undefined {
   let remote: unknown;
   try {
-    remote = ctx?.get?.("remote", strict);
+    remote = ctx?.get?.("remote");
   } catch {
     // gates-allow: ctx.get 是服务读取而非 I/O，抛错按服务缺席处理
     remote = undefined;

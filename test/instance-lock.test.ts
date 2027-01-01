@@ -4,8 +4,10 @@
 // 本文件不构造该环境；这里的用例只钉本模块自身的判定分支，期望值独立写明。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { claimInstance } from "../lib/instance-lock.ts";
+import { claimInstance, hasCordisServiceRegistry } from "../lib/instance-lock.ts";
 import { throwRaw } from "./raw-throw.ts";
+
+const SERVICES_SYMBOL = Symbol.for("cordis.services");
 
 const KEY = "@scope/some-plugin/instance";
 
@@ -45,6 +47,24 @@ function makeCtx(
   };
   return { ctx, services, trace };
 }
+
+describe("hasCordisServiceRegistry", () => {
+  it("识别对象与函数形式的 symbol services host，拒绝缺席或畸形的形状", () => {
+    const objectHost = { [SERVICES_SYMBOL]: { provide: (): undefined => undefined } };
+    const functionHost = Object.assign((): null => null, objectHost);
+    assert.equal(hasCordisServiceRegistry(objectHost), true);
+    assert.equal(hasCordisServiceRegistry(functionHost), true);
+    assert.equal(
+      hasCordisServiceRegistry({ reflect: { provide: (): undefined => undefined } }),
+      false,
+    );
+    assert.equal(hasCordisServiceRegistry({ [SERVICES_SYMBOL]: {} }), false);
+    assert.equal(hasCordisServiceRegistry({ [SERVICES_SYMBOL]: 42 }), false);
+    assert.equal(hasCordisServiceRegistry(null), false);
+    assert.equal(hasCordisServiceRegistry("ctx"), false);
+    assert.equal(hasCordisServiceRegistry(undefined), false);
+  });
+});
 
 describe("claimInstance", () => {
   it("空作用域：抢到，且真的把锁写进了服务表", () => {
@@ -179,6 +199,117 @@ describe("claimInstance", () => {
   it("reflect 在但没有 provide 方法：同样放行（只探可不可调这一位）", () => {
     const odd = { get: (): unknown => undefined, reflect: {} };
     assert.equal(claimInstance(odd, KEY), true);
+  });
+
+  it("优先走公开 ctx.provide，且保持成员接收者", () => {
+    const services = new Map<string, unknown>();
+    const trace: string[] = [];
+    const ctx = {
+      get: (name: string): unknown => services.get(name),
+      provide(name: string): () => void {
+        trace.push(`provide:${this === ctx ? "ctx" : "lost"}:${name}`);
+        if (services.has(name)) {
+          throw new Error(`service "${name}" has been registered`);
+        }
+        services.set(name, {});
+        return () => {
+          services.delete(name);
+        };
+      },
+      reflect: {
+        provide: (): undefined => {
+          throw new Error("不应回落到 reflect");
+        },
+      },
+    };
+
+    assert.equal(claimInstance(ctx, KEY), true);
+    assert.deepEqual(trace, [`provide:ctx:${KEY}`]);
+    assert.notEqual(services.get(KEY), undefined);
+    assert.equal(claimInstance(ctx, KEY), false);
+  });
+
+  it("没有 ctx.provide 时使用 cordis.services 符号 host，并保持注册表接收者", () => {
+    const services = new Map<string, unknown>();
+    const registry = {
+      provide(this: { marker: string }, name: string): () => void {
+        assert.equal(this.marker, "services");
+        if (services.has(name)) {
+          throw new Error(`service "${name}" has been registered`);
+        }
+        services.set(name, {});
+        return () => {
+          services.delete(name);
+        };
+      },
+      marker: "services",
+    };
+    const ctx = {
+      get: (name: string): unknown => services.get(name),
+      [SERVICES_SYMBOL]: registry,
+    };
+
+    assert.equal(claimInstance(ctx, KEY), true);
+    assert.notEqual(services.get(KEY), undefined);
+    assert.equal(claimInstance(ctx, KEY), false);
+  });
+
+  it("services 符号 host 是函数对象且 provide 缺失时继续检查 reflect", () => {
+    const services = new Map<string, unknown>();
+    const ctx: Record<PropertyKey, unknown> = {
+      get: (name: string): unknown => services.get(name),
+      reflect: {
+        provide: (name: string): (() => void) => {
+          services.set(name, {});
+          return () => {
+            services.delete(name);
+          };
+        },
+      },
+      // 可调用但没有 provide 方法的注册表形状：应继续向旧别名回落。
+      [SERVICES_SYMBOL]: (): null => null,
+    };
+
+    assert.equal(claimInstance(ctx, KEY), true);
+    assert.notEqual(services.get(KEY), undefined);
+  });
+
+  it("symbol host 的 provide 抛错但名字仍读不到：原样上抛", () => {
+    const boom = new Error("services closed");
+    const ctx = {
+      get: (): unknown => undefined,
+      provide: undefined,
+      [SERVICES_SYMBOL]: {
+        provide: (): undefined => {
+          throw boom;
+        },
+      },
+    };
+    let caught: unknown;
+    try {
+      claimInstance(ctx, KEY);
+    } catch (error) {
+      caught = error;
+    }
+    assert.equal(caught, boom);
+  });
+
+  it("公开 ctx.provide 抛非 Error 裸值且读不到锁名：包装为 Error 上抛", () => {
+    const drag = { code: "E_DISPOSED" };
+    const ctx = {
+      get: (): unknown => undefined,
+      provide: (): undefined => {
+        throwRaw(drag);
+      },
+    };
+    let caught: unknown;
+    try {
+      claimInstance(ctx, KEY);
+    } catch (error) {
+      caught = error;
+    }
+    assert.ok(caught instanceof Error);
+    assert.equal(caught.cause, drag);
   });
 
   it("锁名是调用方给的：两个不同键在同一作用域互不影响", () => {

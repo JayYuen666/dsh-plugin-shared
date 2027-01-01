@@ -338,32 +338,28 @@ describe("发布形态", () => {
 const DSH_FAMILY_PREFIX = "@deepseek-ai/dsh-";
 
 describe("宿主依赖的版本形状（升级保护）", () => {
-  it("@deepseek-ai/* 除纯解析器外一律不进 dependencies：其余宿主包会装出第二份", async () => {
-    // 固定的是「检查全部通过但宿主瘫痪」这一类问题。本包只要被消费方声明成普通依赖，profile 的 hoisted
-    // 安装就会把这批 @deepseek-ai/* 安装成**真实目录**，与宿主进程里已有的那份并存在一起。
-    // 而 `@deepseek-ai/dsh-tools` 的 TOOL_RUNTIME_SCHEDULER 是普通 Symbol（不是 Symbol.for），
-    // 符号身份按模块实例计算：宿主 dsh-agent-loop 用自己那份的 Symbol 去读由副本挂载出来的
-    // ToolRuntime，得到 undefined，于是每一次原生工具调用都抛
-    // "Cannot read properties of undefined (reading 'prepare')"，整个 profile 的工具一起失效。
-    // 构建、类型检查与本包测试在此之前全部通过，检查只能落在 manifest 上。
+  it("@deepseek-ai/* 只有无状态工具可以进入 dependencies，共享实例仍留在 peer", async () => {
+    // 官方口径：无状态 dsh 工具放 dependencies，需要与宿主共享实例的宿主包放 peerDependencies。
+    // 共享实例包（如 dsh-tools，其 TOOL_RUNTIME_SCHEDULER 曾用普通 Symbol）一旦被装成
+    // profile 里的第二份目录，会按模块实例分裂符号身份；构建、类型检查与测试都能通过，
+    // 只有启动期才炸，所以由本门禁把边界钉在 manifest 上。
     const { manifest } = await readSurface();
-    // `dsh-fs-patch` 是唯一允许的例外：纯解析器，没有服务实例、没有模块级状态，
-    // 多一份也不会像 dsh-tools 那样按 Symbol 身份分裂。它必须随本包一起装出去，
-    // 因为支持窗口内并非每个宿主都自带这个包，而 apply_patch 的语法必须与执行它的
-    // 宿主同源。
-    const PURE_HOST_DEPENDENCIES = new Set(["@deepseek-ai/dsh-fs-patch"]);
+    const STATELESS_HOST_DEPENDENCIES = new Set([
+      "@deepseek-ai/dsh-fs-patch",
+      "@deepseek-ai/dsh-output-retention",
+      "@deepseek-ai/dsh-typert-protocol",
+    ]);
     const leaked = Object.keys(manifest.dependencies ?? {}).filter(
-      (name) => name.startsWith("@deepseek-ai/") && !PURE_HOST_DEPENDENCIES.has(name),
+      (name) => name.startsWith("@deepseek-ai/") && !STATELESS_HOST_DEPENDENCIES.has(name),
     );
 
-    expect(leaked, "这些宿主包会随消费方装进 profile，产生第二份实例").toStrictEqual([]);
+    expect(leaked, "这些宿主包需要与宿主共享实例，不能随消费方装进 profile").toStrictEqual([]);
   });
 
   it("每一条 peer 都在 peerDependenciesMeta 里显式标注过", async () => {
-    // 缺省即「必需」——而必需 peer 在 npm 7+ 是装不上就 ERESOLVE，不是一条警告。本包只有一条
-    // 真是必需（`dsh-output-retention` 被 lib/text.ts 值导入），其余都要 optional: true，
-    // 否则消费方会被这个库替宿主包要一份它本来自带的东西。「加 peer 忘了加 meta」这种不对称
-    // 别的检查都看不见：类型、构建、用例、exports 一致性全部通过。
+    // 缺省即「必需」——而必需 peer 在 npm 7+ 是装不上就 ERESOLVE，不是一条警告。本包剩余的 peer
+    // 都是宿主服务/类型契约或客户端模块，全部要 optional: true，否则消费方会被这个库替宿主包
+    // 要一份它本来自带的东西。无状态宿主工具已迁到 dependencies，不再占用 peer 表。
     const { manifest } = await readSurface();
     const peers = Object.keys(manifest.peerDependencies ?? {});
 
@@ -385,7 +381,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "PTC 包的 peer 窗口应与宿主族同一条",
-    ).toBe("^0.4.1-alpha.1");
+    ).toBe("^0.4.1-alpha.2");
     expect(
       manifest.peerDependenciesMeta?.["@deepseek-ai/dsh-tool-registry-ptc"]?.optional,
       "PTC 包不是所有 ./tool 消费方都需要的，peer 必须 optional",
@@ -393,7 +389,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     expect(
       manifest.devDependencies?.["@deepseek-ai/dsh-tool-registry-ptc"],
       "dev 线必须精确锁定 shared 自己编译用的那一版",
-    ).toBe("0.4.1-alpha.1");
+    ).toBe("0.4.1-alpha.2");
     expect(
       manifest.peerDependencies?.["@deepseek-ai/dsh-tool-executor-ptc"],
       "旧 PTC 包名不得残留：alpha.3 起 registry 不再发布它",
@@ -491,7 +487,7 @@ describe("宿主依赖的版本形状（升级保护）", () => {
     const { manifest } = await readSurface();
 
     expect(manifest.peerDependencies?.["@deepseek-ai/cordis"], "cordis 的 peer 范围丢了窗口").toBe(
-      "^4.3.1-alpha.1",
+      "^4.3.1-alpha.3",
     );
     // dev 线要的是**精确**：范围操作符会让构建与测试对着一个会漂移的副本跑，而 peer 那一条
     // 承载的是对外声明的窗口，两者不是一个东西。宿主线发正式版后这一位不再带预发布尾巴。

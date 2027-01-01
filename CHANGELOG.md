@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The deviations below are deliberate: version headings carry no release date (publish times are recorded by the registry — `npm view <package> time`), and a release may add sections beyond the standard six, such as `Notes`, `Tests`, `How this release was verified` and `Not changed, deliberately`.
 
+## 0.3.12
+
+### dsh `0.4.1-alpha.2` 宿主线适配与 Cordis 服务注册兼容
+
+#### Changed
+
+- **宿主线前移到 `0.4.1-alpha.2`。** `engines.dsh` 与全部 `@deepseek-ai/dsh-*` peer 窗口统一为 `^0.4.1-alpha.2`，精确开发钉版同步到 `0.4.1-alpha.2`；运行期依赖 `@deepseek-ai/dsh-fs-patch` 同到 `0.4.1-alpha.2`；`@deepseek-ai/cordis` 的开发钉版与 peer 窗口改为 `4.3.1-alpha.3` / `^4.3.1-alpha.3`，其余 cordis 家族与 schemastery 同步到 `alpha.3` 线。根 `pnpm-workspace.yaml`、锁文件与生成物随根真源投影。
+- **适配 `ctx.get` 单参契约。** `lib/typert-client.ts` 的 `RemoteHost.get` / `RemoteReaderContext.get` 与 `remoteMounterOf(ctx)` 去掉已移除的 `strict` 第二参，只按服务名调用 `ctx.get(name)`；调用方每次需要时重新读取，不再依赖 `strict=false` 的提前读取语义。
+- **服务注册口探测收敛到 Cordis 符号宿主。** `lib/instance-lock.ts` 新增 `hasCordisServiceRegistry(ctx)`，探测 `Symbol.for("cordis.services")`；`claimInstance` 优先使用公开 `ctx.provide`，其次使用符号服务注册表宿主，最后保留旧 `ctx.reflect` 兼容兜底，并保持成员的 `this` 接收者。
+- **无状态宿主工具迁入 `dependencies`。** 按官方「无状态 dsh 工具放 dependencies、仅共享实例放 peerDependencies」口径，将 `@deepseek-ai/dsh-output-retention` 与 `@deepseek-ai/dsh-typert-protocol` 从 `peerDependencies`/`devDependencies` 移入 `dependencies`，与已有的 `@deepseek-ai/dsh-fs-patch` 同组；peer 表中剩余的宿主服务/类型契约包与 `react`/`react-dom` 全部保留为 optional。`test/publish-manifest.test.ts` 的允许清单、双语文档与相关注释同步。
+- **测试与文档同步。** `test/card-apply.test.ts` 改为 `await fiber`；`test/typert-client.test.ts`、`test/instance-lock.test.ts` 覆盖单参读取、晚绑定、公开 `provide`、符号宿主与旧 `reflect` 兜底分支；两份 README、`test/publish-manifest.test.ts` 与 `test/text.test.ts` 同步到 `0.4.1-alpha.2` / `4.3.1-alpha.3` 宿主窗口，并更新 `typert-client` 的公开签名说明。
+
 ## 0.3.11
 
 ### 宿主线切到 dsh 0.4.1-alpha.1

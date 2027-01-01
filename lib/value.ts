@@ -7,7 +7,7 @@
 // 而把 number 拒掉又会让展示层丢掉合法的数值读数。故这里给两个名字，由调用点自己选。
 //
 // 本文件零依赖，客户端与宿主都能取；不要再把这类转换塞进 `lib/text.ts`——那个模块值导入
-// `@deepseek-ai/dsh-output-retention`，客户端一旦从 `lib/text` 取本函数，会把宿主 peer
+// `@deepseek-ai/dsh-output-retention`，客户端一旦从 `lib/text` 取本函数，会把该依赖
 // 拖进浏览器 bundle。
 
 /**

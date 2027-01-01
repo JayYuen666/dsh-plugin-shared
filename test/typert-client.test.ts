@@ -52,20 +52,32 @@ describe("isRemoteMounter", () => {
 });
 
 describe("remoteMounterOf", () => {
-  it("缺省 strict=false；显式 true 会传给 ctx.get", () => {
-    let seen: boolean | undefined;
+  it("只按服务名调用 ctx.get，不传 alpha.1 起已移除的 strict 第二参", () => {
+    const calls: unknown[][] = [];
     const mounter = { $mount: async () => ({}) };
     const ctx = {
-      get: (_name: string, strict?: boolean) => {
-        seen = strict;
+      get: (...args: unknown[]) => {
+        calls.push(args);
         return mounter;
       },
     };
 
     expect(remoteMounterOf(ctx)).toBe(mounter);
-    expect(seen).toBe(false);
-    expect(remoteMounterOf(ctx, true)).toBe(mounter);
-    expect(seen).toBe(true);
+    expect(calls).toStrictEqual([["remote"]]);
+  });
+
+  it("每次调用重新读取 remote，不缓存首次缺席", () => {
+    const mounter = { $mount: async () => ({}) };
+    let ready = false;
+    const ctx = {
+      get: (name: string) => (name === "remote" && ready ? mounter : undefined),
+    };
+
+    expect(remoteMounterOf(ctx)).toBeUndefined();
+
+    ready = true;
+
+    expect(remoteMounterOf(ctx)).toBe(mounter);
   });
 
   it("ctx 缺席、get 缺席、形状不符都回 undefined", () => {

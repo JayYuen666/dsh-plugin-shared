@@ -39,7 +39,7 @@
 import { truncateWithoutSplittingSurrogatePair } from "@deepseek-ai/dsh-output-retention";
 
 // 码点截断零依赖，住在独立模块：`./tool` 的浏览器条件只取它，不把本文件的
-// `dsh-output-retention` peer 拖进客户端 bundle。
+// `dsh-output-retention` 依赖拖进客户端 bundle。
 export { truncateCodePoints } from "./code-points.ts";
 
 // 判「首位是不是孤立低代理」用正则，而不是 `charCodeAt` 配一对十进制边界常量：
